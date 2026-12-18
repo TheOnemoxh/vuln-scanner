@@ -43,7 +43,7 @@ jobs:
         env:
           WEBPROBE_BROWSER_TESTS: "1"
         run: uv run pytest --cov=webprobe --cov-report=term-missing --cov-report=xml --cov-fail-under=90
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: coverage
@@ -65,7 +65,7 @@ jobs:
           uvx pip-audit --strict -r /tmp/requirements.txt
       - name: webprobe checks its own lockfile
         run: uv run webprobe deps . --format md --format sarif --output-dir deps-report --fail-on high
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: deps-report
@@ -93,7 +93,7 @@ jobs:
         run: |
           uv run --frozen python -m benchmark.score lab/expected.yml reports/webprobe-report.json \
             --osv --min-recall 1.0 --max-false-positives 0 | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: vulnlab-report

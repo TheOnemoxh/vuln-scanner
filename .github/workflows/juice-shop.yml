@@ -44,7 +44,7 @@ jobs:
           uv sync --frozen
           uv run python -m benchmark.score benchmark/juice-shop.expected.yml \
             juice-shop-report/webprobe-report.json --osv --min-recall 1.0 | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: juice-shop-report
