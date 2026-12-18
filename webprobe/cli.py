@@ -11,6 +11,7 @@ from typing import Annotated
 import httpx
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from webprobe import __version__, detectors
@@ -63,7 +64,7 @@ def _osv_source(offline_db: Path | None, no_osv: bool) -> VulnerabilitySource | 
 
 def _print_summary(result: ScanResult, comparison: Comparison | None) -> None:
     table = Table(
-        title=f"{len(result.findings)} findings for {result.target}", title_justify="left"
+        title=f"{len(result.findings)} findings for {escape(result.target)}", title_justify="left"
     )
     table.add_column("Severity")
     table.add_column("Conf.")
@@ -71,12 +72,12 @@ def _print_summary(result: ScanResult, comparison: Comparison | None) -> None:
     table.add_column("Where", overflow="fold")
     new = {f.fingerprint for f in comparison.new} if comparison else set()
     for finding in result.findings:
-        where = finding.url + (f"  [{finding.parameter}]" if finding.parameter else "")
+        where = escape(finding.url + (f"  [{finding.parameter}]" if finding.parameter else ""))
         mark = " [bold magenta]NEW[/]" if finding.fingerprint in new else ""
         table.add_row(
             f"[{COLORS[finding.severity]}]{finding.severity.value}[/]",
             finding.confidence.value,
-            finding.title + mark,
+            escape(finding.title) + mark,
             where,
         )
     console.print(table)
@@ -90,7 +91,7 @@ def _print_summary(result: ScanResult, comparison: Comparison | None) -> None:
             f"{len(comparison.unchanged)} unchanged"
         )
     for warning in result.warnings:
-        console.print(f"[yellow]warning:[/] {warning}")
+        console.print(f"[yellow]warning:[/] {escape(warning)}")
 
 
 def _finish(

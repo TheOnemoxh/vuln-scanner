@@ -96,7 +96,8 @@ def findings_for(package: PackageRef, records: list[dict[str, Any]], url: str) -
         references += [r["url"] for r in record.get("references") or [] if r.get("url")][:4]
         finding = VULNERABLE_DEPENDENCY.finding(
             url=url,
-            title=f"{package.name}@{package.version}: {summary or vuln}",
+            title=f"{package.name}@{package.version}: {vuln}"
+            + (f" {summary}" if summary and summary != vuln else ""),
             severity=severity,
             description=(record.get("details") or summary or VULNERABLE_DEPENDENCY.description)[
                 :2000

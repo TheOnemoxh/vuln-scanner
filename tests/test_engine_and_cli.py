@@ -315,3 +315,18 @@ def test_benchmark_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
 
 def test_severity_enum_cli_values() -> None:
     assert [s.value for s in Severity] == ["info", "low", "medium", "high", "critical"]
+
+
+def test_summary_shows_parameters_literally() -> None:
+    from webprobe import cli
+
+    result = ScanResult(scanner_version="0", target="http://l/")
+    result.findings = [
+        RULES["sqli-error"].finding(url="http://l/x", parameter="q"),
+        RULES["missing-csp"].finding(url="http://l/[bold]"),
+    ]
+    result.warnings.append("odd [red] warning")
+    with cli.console.capture() as captured:
+        cli._print_summary(result, None)
+    out = captured.get()
+    assert "[q]" in out and "[bold]" in out and "odd [red] warning" in out
