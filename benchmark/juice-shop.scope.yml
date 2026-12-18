@@ -1,0 +1,14 @@
+# Scope for scanning a local OWASP Juice Shop (docker run -p 3000:3000 bkimminich/juice-shop).
+# Client-side routes the crawler cannot reach by following links are listed as seeds.
+seeds:
+  - /#/login
+  - /#/register
+  - /#/contact
+  - /#/search?q=apple
+exclude_paths:
+  - /logout
+  - /socket\.io/
+  - /rest/repeat-notification
+  - /rest/continue-code
+max_pages: 120
+rate_limit: 20

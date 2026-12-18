@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy webprobe
+
+  test:
+    name: Tests (with headless Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run playwright install --with-deps --only-shell chromium
+      - name: pytest
+        env:
+          WEBPROBE_BROWSER_TESTS: "1"
+        run: uv run pytest --cov=webprobe --cov-report=term-missing --cov-report=xml --cov-fail-under=90
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: coverage
+          path: coverage.xml
+
+  supply-chain:
+    name: Dependency audit (dogfooding)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: pip-audit
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --all-extras > /tmp/requirements.txt
+          uvx pip-audit --strict -r /tmp/requirements.txt
+      - name: webprobe checks its own lockfile
+        run: uv run webprobe deps . --format md --format sarif --output-dir deps-report --fail-on high
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: deps-report
+          path: deps-report
+
+  benchmark:
+    name: Docker images and Vulnlab benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Build images
+        run: docker compose --profile tools build vulnlab webprobe
+      - name: Start Vulnlab
+        run: docker compose up -d --wait vulnlab
+      - name: Scan Vulnlab from the scanner image
+        run: |
+          mkdir -p reports && chmod 777 reports
+          docker compose run --rm webprobe scan http://vulnlab:8000 \
+            --format json --format html --format md --output-dir reports --no-history
+      - name: Score against ground truth
+        run: |
+          uv run --frozen python -m benchmark.score lab/expected.yml reports/webprobe-report.json \
+            --osv --min-recall 1.0 --max-false-positives 0 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: vulnlab-report
+          path: reports
+      - if: always()
+        run: docker compose down -v
+
+  action:
+    name: GitHub Action smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - name: Start Vulnlab
+        run: |
+          uv run --frozen --with uvicorn uvicorn lab.vulnlab.app:app --port 8765 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+      - name: Run the action
+        id: scan
+        uses: ./
+        with:
+          target: http://127.0.0.1:8765
+          browser: "false"
+          fail-on: none
+          formats: json sarif md
+          extra-args: --no-time-based
+      - name: The action found the injections
+        env:
+          REPORT_DIR: ${{ steps.scan.outputs.report-dir }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          data = json.load(open(os.path.join(os.environ["REPORT_DIR"], "webprobe-report.json")))
+          rules = {f["rule_id"] for f in data["findings"]}
+          missing = {"xss-reflected", "open-redirect", "exposed-secrets-file"} - rules
+          assert not missing, f"missing findings: {missing}"
+          print(f"{len(data['findings'])} findings, rules: {sorted(rules)}")
+          PY
