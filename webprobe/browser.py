@@ -22,11 +22,10 @@ from webprobe.scope import ScopeGuard
 log = logging.getLogger(__name__)
 
 try:  # pragma: no cover - exercised when the extra is installed
-    from playwright.async_api import Browser, BrowserContext, Playwright, async_playwright
+    from playwright.async_api import Browser, BrowserContext, Playwright, Route, async_playwright
     from playwright.async_api import Error as PlaywrightError
     from playwright.async_api import Page as PwPage
     from playwright.async_api import Request as PwRequest
-    from playwright.async_api import Route
 except ImportError:  # pragma: no cover
     async_playwright = None  # type: ignore[assignment]
 
@@ -226,7 +225,9 @@ class BrowserSession:
                     if isinstance(data, dict):
                         template = template.model_copy(update={"json_body": data})
             elif "x-www-form-urlencoded" in content_type:
-                template = template.model_copy(update={"form": dict(parse_qsl(body, keep_blank_values=True))})
+                template = template.model_copy(
+                    update={"form": dict(parse_qsl(body, keep_blank_values=True))}
+                )
         if template.injection_points() and (request.resource_type != "document" or template.query):
             result.add_template(template)
 
@@ -245,12 +246,18 @@ class BrowserSession:
                             status=response.status,
                             headers=list((await response.all_headers()).items()),
                             body=(await page.content())[:500_000],
-                            content_type=(await response.header_value("content-type") or "").lower(),
+                            content_type=(
+                                await response.header_value("content-type") or ""
+                            ).lower(),
                         )
                     )
             raw_links: list[str] = await page.evaluate(LINKS)
             for link in raw_links:
-                absolute = await page.evaluate("href => new URL(href, location.href).href", link) if not link.startswith("http") else link
+                absolute = (
+                    await page.evaluate("href => new URL(href, location.href).href", link)
+                    if not link.startswith("http")
+                    else link
+                )
                 if absolute.startswith(("http://", "https://")) and self.guard.in_scope(absolute):
                     links.append(absolute)
                     if "#/" in absolute:

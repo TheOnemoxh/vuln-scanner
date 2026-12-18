@@ -48,7 +48,9 @@ def deduplicate(findings: Iterable[Finding]) -> list[Finding]:
             > (current.confidence is Confidence.FIRM, current.severity.rank)
         ):
             best[finding.fingerprint] = finding
-    return sorted(best.values(), key=lambda f: (-f.severity.rank, f.rule_id, f.url, f.parameter or ""))
+    return sorted(
+        best.values(), key=lambda f: (-f.severity.rank, f.rule_id, f.url, f.parameter or "")
+    )
 
 
 class Scanner:
@@ -152,7 +154,9 @@ class Scanner:
         result.endpoints = sorted(crawl.templates.values(), key=lambda t: (t.url, t.method))
         result.stats.pages = len(crawl.pages)
         result.stats.endpoints = len(crawl.templates)
-        result.stats.injection_points = sum(len(t.injection_points()) for t in crawl.templates.values())
+        result.stats.injection_points = sum(
+            len(t.injection_points()) for t in crawl.templates.values()
+        )
 
         for detector in self.detectors:
             client.observers.append(detector.observe)
@@ -173,6 +177,10 @@ class Scanner:
                 findings += await self._guarded(detector.scan_site(ctx), result)
         except BudgetExceededError as exc:
             result.warnings.append(f"scan stopped early: {exc}")
+        if client.budget_left == 0 and not any("budget" in w for w in result.warnings):
+            result.warnings.append(
+                f"request budget of {self.scope.max_requests} reached; results are incomplete"
+            )
         result.warnings += ctx.warnings
         return findings
 
@@ -194,7 +202,9 @@ class Scanner:
                 for detector in detectors:
                     found += await self._guarded(detector.scan_endpoint(template, ctx), result)
                 done += 1
-                self.progress("active", f"{done}/{len(templates)} endpoints: {template.method} {template.url}")
+                self.progress(
+                    "active", f"{done}/{len(templates)} endpoints: {template.method} {template.url}"
+                )
                 return found
 
         batches = await asyncio.gather(*(scan_one(t) for t in templates))

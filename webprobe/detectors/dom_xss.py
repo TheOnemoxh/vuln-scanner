@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Iterable
-from urllib.parse import urldefrag, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urldefrag, urlencode, urlsplit, urlunsplit
 
 from webprobe.browser import hash_params
 from webprobe.detectors.base import Detector, ScanContext, random_token
@@ -51,9 +51,7 @@ def sources(url: str) -> list[tuple[str, ParamLocation, str]]:
     found: list[tuple[str, ParamLocation, str]] = []
     base, fragment = urldefrag(url)
     parts = urlsplit(base)
-    query = dict(
-        pair.split("=", 1) if "=" in pair else (pair, "") for pair in parts.query.split("&") if pair
-    )
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
     for name in query:
         replaced = {**query, name: "{}"}
         templ = _with_query(base, replaced).replace("%7B%7D", "{}")

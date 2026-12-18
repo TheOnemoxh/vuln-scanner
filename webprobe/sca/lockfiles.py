@@ -101,7 +101,13 @@ def read_yarn_lock(path: Path) -> list[PackageRef]:
                 if name == "__metadata":
                     continue
                 packages.append(
-                    PackageRef(ecosystem="npm", name=name, version=match.group(1), source=str(path), line=header_line)
+                    PackageRef(
+                        ecosystem="npm",
+                        name=name,
+                        version=match.group(1),
+                        source=str(path),
+                        line=header_line,
+                    )
                 )
             names = []
     return packages
@@ -162,7 +168,13 @@ def read_pipfile_lock(path: Path) -> list[PackageRef]:
             version = str(meta.get("version", "")).lstrip("=")
             if version:
                 packages.append(
-                    PackageRef(ecosystem="PyPI", name=normalize_name("PyPI", name), version=version, source=str(path), direct=True)
+                    PackageRef(
+                        ecosystem="PyPI",
+                        name=normalize_name("PyPI", name),
+                        version=version,
+                        source=str(path),
+                        direct=True,
+                    )
                 )
     return packages
 
@@ -185,7 +197,9 @@ def discover(root: Path) -> Iterator[Path]:
     for path in sorted(root.rglob("*")):
         if any(part in SKIP_DIRS for part in path.relative_to(root).parts[:-1]):
             continue
-        if path.is_file() and (path.name in READERS or re.fullmatch(r"requirements[\w.-]*\.txt", path.name)):
+        if path.is_file() and (
+            path.name in READERS or re.fullmatch(r"requirements[\w.-]*\.txt", path.name)
+        ):
             yield path
 
 

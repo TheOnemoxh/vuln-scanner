@@ -23,7 +23,7 @@ LEVEL = {
 def _rule(rule_id: str, findings: list[Finding]) -> dict[str, Any]:
     rule = RULES.get(rule_id)
     first = findings[0]
-    worst = max(findings, key=lambda f: (f.cvss_score or SEVERITY_SCORE[f.severity]))
+    worst = max(findings, key=lambda f: f.cvss_score or SEVERITY_SCORE[f.severity])
     tags = ["security"]
     cwe = (rule.cwe if rule else None) or first.cwe
     if cwe:

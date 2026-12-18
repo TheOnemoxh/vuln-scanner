@@ -68,7 +68,7 @@ class Response:
 
     @property
     def content_type(self) -> str:
-        return self.headers.get("content-type", "").lower()
+        return str(self.headers.get("content-type", "")).lower()
 
     @property
     def is_html(self) -> bool:

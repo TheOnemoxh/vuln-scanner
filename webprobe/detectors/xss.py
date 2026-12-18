@@ -200,7 +200,9 @@ class ReflectedXssDetector(Detector):
             return None
         contexts = list(dict.fromkeys(reflection_contexts(probe.text, token)))
         for reflection in contexts:
-            for payload_core in payloads_for(reflection, marker := secrets.randbelow(9 * 10**8) + 10**8):
+            for payload_core in payloads_for(
+                reflection, marker := secrets.randbelow(9 * 10**8) + 10**8
+            ):
                 payload = original + payload_core
                 attack = template.with_value(point, payload)
                 try:

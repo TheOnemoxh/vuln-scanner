@@ -24,7 +24,9 @@ VERSION_BANNER = Rule(
     "lets an attacker look up known vulnerabilities for that version.",
     "Remove or genericize version headers (for example `server_tokens off` in nginx, "
     "`app.disable('x-powered-by')` in Express).",
-    ("https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/01-Information_Gathering/02-Fingerprint_Web_Server",),
+    (
+        "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/01-Information_Gathering/02-Fingerprint_Web_Server",
+    ),
 )
 STACK_TRACE = Rule(
     "stack-trace-disclosure",
@@ -51,7 +53,13 @@ DIRECTORY_LISTING = Rule(
     ("https://cwe.mitre.org/data/definitions/548.html",),
 )
 
-VERSION_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version", "x-generator")
+VERSION_HEADERS = (
+    "server",
+    "x-powered-by",
+    "x-aspnet-version",
+    "x-aspnetmvc-version",
+    "x-generator",
+)
 HAS_VERSION = re.compile(r"\d+\.\d+")
 STACK_PATTERNS = [
     re.compile(r"Traceback \(most recent call last\):"),
@@ -135,7 +143,11 @@ class DisclosureDetector(Detector):
                     exchange=exchange.model_copy(update={"response_excerpt": page.body[:1500]}),
                 )
             )
-        if page.status == 200 and page.is_html and any(p.search(page.body) for p in LISTING_PATTERNS):
+        if (
+            page.status == 200
+            and page.is_html
+            and any(p.search(page.body) for p in LISTING_PATTERNS)
+        ):
             findings.append(
                 DIRECTORY_LISTING.finding(
                     url=page.url,

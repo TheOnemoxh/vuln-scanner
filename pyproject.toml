@@ -51,11 +51,13 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF"]
-ignore = ["B008", "S101"]
+# E501: the formatter wraps code; long strings (URLs, payloads, rule text) stay readable.
+# SIM108/SIM114: explicit branches mirror the specifications they implement (CVSS, OSV).
+ignore = ["B008", "S101", "E501", "SIM108", "SIM114"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S311", "E501"]
-"lab/**" = ["S608", "S310", "E501"]  # the lab is vulnerable on purpose
+"tests/**" = ["S101", "S105", "S106", "S311", "S608", "SIM105"]
+"lab/**" = ["S608", "S310", "SIM105"]  # the lab is vulnerable on purpose
 
 [tool.mypy]
 strict = true
@@ -71,6 +73,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
   "browser: needs Chromium through Playwright",
 ]

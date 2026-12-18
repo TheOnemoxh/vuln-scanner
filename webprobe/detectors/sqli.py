@@ -57,7 +57,7 @@ DB_ERRORS: dict[str, list[re.Pattern[str]]] = {
         re.compile(r"SQLITE_ERROR"),
         re.compile(r"sqlite3\.OperationalError"),
         re.compile(r"unrecognized token: "),
-        re.compile(r"near \"[^\"]*\": syntax error"),
+        re.compile(r"near \\?\"[^\"\\]*\\?\": syntax error"),
         re.compile(r"SQLite/JDBCDriver|System\.Data\.SQLite\.SQLiteException"),
     ],
     "PostgreSQL": [
@@ -124,7 +124,9 @@ def _boolean_pairs(value: str) -> list[tuple[str, str, str, str]]:
         (f"{value}') AND ('7'='7", f"{value}') AND ('7'='8", f"{value}') AND ('3'='3", f"{value}') AND ('3'='4"),
     ]  # fmt: skip
     if re.fullmatch(r"-?\d+", value or ""):
-        pairs.insert(0, (f"{value} AND 7=7", f"{value} AND 7=8", f"{value} AND 3=3", f"{value} AND 3=4"))
+        pairs.insert(
+            0, (f"{value} AND 7=7", f"{value} AND 7=8", f"{value} AND 3=3", f"{value} AND 3=4")
+        )
     return pairs
 
 
@@ -231,7 +233,9 @@ class SqliDetector(Detector):
             return None
         false_response = await self._send(ctx, template.with_value(point, false_payload))
         false_text = _strip(false_response.text, false_payload)
-        differs = false_response.status != true_response.status or similarity(false_text, true_text) < 0.9
+        differs = (
+            false_response.status != true_response.status or similarity(false_text, true_text) < 0.9
+        )
         return (true_response, false_response) if differs else None
 
     async def _time_based(

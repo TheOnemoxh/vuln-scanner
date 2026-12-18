@@ -80,7 +80,9 @@ EXPOSED_MANIFEST = Rule(
 )  # fmt: skip
 
 ENV_LINE = re.compile(r"^[A-Z][A-Z0-9_]{2,}\s*=\s*\S", re.MULTILINE)
-HTPASSWD_LINE = re.compile(r"^[\w.-]+:(\$apr1\$|\$2[aby]\$|\{SHA\}|[./0-9A-Za-z]{13}$)", re.MULTILINE)
+HTPASSWD_LINE = re.compile(
+    r"^[\w.-]+:(\$apr1\$|\$2[aby]\$|\{SHA\}|[./0-9A-Za-z]{13}$)", re.MULTILINE
+)
 SQL_DUMP = re.compile(r"\b(CREATE TABLE|INSERT INTO|DROP TABLE IF EXISTS)\b", re.IGNORECASE)
 SOURCE_MAP_COMMENT = re.compile(r"//[#@]\s*sourceMappingURL=(\S+)\s*$", re.MULTILINE)
 
@@ -109,7 +111,9 @@ def _is_listing(r: Response) -> bool:
 
 def _is_manifest(r: Response) -> bool:
     data = _json(r)
-    return isinstance(data, dict) and ("dependencies" in data or "lockfileVersion" in data or "packages" in data)
+    return isinstance(data, dict) and (
+        "dependencies" in data or "lockfileVersion" in data or "packages" in data
+    )
 
 
 @dataclass(frozen=True)

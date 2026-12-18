@@ -1,0 +1,16 @@
+# Known vulnerabilities of OWASP Juice Shop v20 that are in webprobe's scope, taken from the
+# Juice Shop challenge list (https://pwning.owasp-juice.shop/), not from webprobe's output.
+# Juice Shop has many more vulnerabilities (broken access control, business logic, XXE...)
+# that a generic scanner is not designed to find; they are left out on purpose.
+target: juice-shop
+expected:
+  - {rule: sqli-*, path: /rest/user/login, param: email}          # "Login Admin" challenge
+  - {rule: sqli-*, path: /rest/products/search, param: q}         # "Database Schema" / "User Credentials"
+  - {rule: xss-dom, path: "/#/search", param: q, browser: true}   # "DOM XSS" challenge
+  - {rule: open-redirect, path: /redirect, param: to}             # "Allowlist Bypass" challenge
+  - {rule: directory-listing, path: /ftp}                         # "Confidential Document" challenge
+  - {rule: exposed-diagnostics, path: /metrics}                   # "Exposed Metrics" challenge
+  - {rule: stack-trace-disclosure, path: "*"}                     # "Error Handling" challenge
+  - {rule: missing-csp, path: /}
+  - {rule: cors-wildcard, path: /}
+safe: []

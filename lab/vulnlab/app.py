@@ -18,7 +18,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 
 DB_PATH = Path(tempfile.gettempdir()) / "vulnlab.sqlite3"
 
@@ -38,9 +44,18 @@ def db() -> sqlite3.Connection:
     return connection
 
 
+def run(sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    connection = db()
+    try:
+        return connection.execute(sql, params).fetchall()
+    finally:
+        connection.close()
+
+
 def seed() -> None:
     DB_PATH.unlink(missing_ok=True)
-    with db() as connection:
+    connection = db()
+    with connection:
         connection.executescript(
             """
             CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL, hidden INTEGER);
@@ -53,6 +68,7 @@ def seed() -> None:
               (1, 'alice', 'alice@vulnlab.test', 'correct-horse'), (2, 'bob', 'bob@vulnlab.test', 'hunter2');
             """
         )
+    connection.close()
 
 
 seed()
@@ -123,18 +139,29 @@ def xss_profile(name: str = "guest") -> HTMLResponse:
 
 @app.get("/xss/profile-safe")
 def xss_profile_safe(name: str = "guest") -> HTMLResponse:
-    return page("Profile", f'<form><input name="name" value="{html.escape(name)}"><button>Save</button></form>')
+    return page(
+        "Profile",
+        f'<form><input name="name" value="{html.escape(name)}"><button>Save</button></form>',
+    )
 
 
 @app.get("/xss/greet")
 def xss_greet(user: str = "guest") -> HTMLResponse:
-    return page("Greeting", f"<p id='hi'></p><script>var user = '{user}'; document.getElementById('hi').textContent = 'Hi ' + user;</script>")
+    return page(
+        "Greeting",
+        f"<p id='hi'></p><script>var user = '{user}'; document.getElementById('hi').textContent = 'Hi ' + user;</script>",
+    )
 
 
 @app.get("/xss/greet-safe")
 def xss_greet_safe(user: str = "guest") -> HTMLResponse:
-    encoded = json.dumps(user).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    return page("Greeting", f"<p id='hi'></p><script>var user = {encoded}; document.getElementById('hi').textContent = 'Hi ' + user;</script>")
+    encoded = (
+        json.dumps(user).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    )
+    return page(
+        "Greeting",
+        f"<p id='hi'></p><script>var user = {encoded}; document.getElementById('hi').textContent = 'Hi ' + user;</script>",
+    )
 
 
 @app.post("/xss/comment")
@@ -180,15 +207,18 @@ def _products_table(rows: list[tuple[Any, ...]]) -> str:
 def sqli_products(category: str = "Gifts") -> HTMLResponse:
     query = f"SELECT * FROM products WHERE category = '{category}' AND hidden = 0"
     try:
-        rows = db().execute(query).fetchall()
+        rows = run(query)
     except sqlite3.Error as exc:
-        return HTMLResponse(f"<h1>Database error</h1><pre>sqlite3.OperationalError: {html.escape(str(exc))}</pre>", status_code=500)
+        return HTMLResponse(
+            f"<h1>Database error</h1><pre>sqlite3.OperationalError: {html.escape(str(exc))}</pre>",
+            status_code=500,
+        )
     return page("Products", _products_table(rows))
 
 
 @app.get("/sqli/products-safe")
 def sqli_products_safe(category: str = "Gifts") -> HTMLResponse:
-    rows = db().execute("SELECT * FROM products WHERE category = ? AND hidden = 0", (category,)).fetchall()
+    rows = run("SELECT * FROM products WHERE category = ? AND hidden = 0", (category,))
     return page("Products", _products_table(rows))
 
 
@@ -196,13 +226,16 @@ def _item(rows: list[tuple[Any, ...]]) -> HTMLResponse:
     if not rows:
         return page("Item", "<p>Item not found.</p>")
     name, price = rows[0][1], rows[0][3]
-    return page("Item", f"<h2>{html.escape(name)}</h2><p>Price: {price}</p><p>Ships in 2 days. Rated 4.5 by 120 customers. Add it to your basket today.</p>")
+    return page(
+        "Item",
+        f"<h2>{html.escape(name)}</h2><p>Price: {price}</p><p>Ships in 2 days. Rated 4.5 by 120 customers. Add it to your basket today.</p>",
+    )
 
 
 @app.get("/sqli/item")
 def sqli_item(id: str = "1") -> HTMLResponse:
     try:
-        rows = db().execute(f"SELECT * FROM products WHERE id = {id} AND hidden = 0").fetchall()
+        rows = run(f"SELECT * FROM products WHERE id = {id} AND hidden = 0")
     except sqlite3.Error:
         rows = []  # errors are hidden: only boolean inference works
     return _item(rows)
@@ -210,14 +243,14 @@ def sqli_item(id: str = "1") -> HTMLResponse:
 
 @app.get("/sqli/item-safe")
 def sqli_item_safe(id: str = "1") -> HTMLResponse:
-    rows = db().execute("SELECT * FROM products WHERE id = ? AND hidden = 0", (id,)).fetchall()
+    rows = run("SELECT * FROM products WHERE id = ? AND hidden = 0", (id,))
     return _item(rows)
 
 
 @app.get("/sqli/check")
 def sqli_check(user: str = "alice") -> HTMLResponse:
     try:
-        db().execute(f"SELECT id FROM users WHERE username = '{user}'").fetchall()
+        run(f"SELECT id FROM users WHERE username = '{user}'")
     except sqlite3.Error:
         pass  # same page whatever happens: only timing leaks
     return page("Username check", "<p>Thanks, the request was recorded.</p>")
@@ -225,7 +258,7 @@ def sqli_check(user: str = "alice") -> HTMLResponse:
 
 @app.get("/sqli/check-safe")
 def sqli_check_safe(user: str = "alice") -> HTMLResponse:
-    db().execute("SELECT id FROM users WHERE username = ?", (user,)).fetchall()
+    run("SELECT id FROM users WHERE username = ?", (user,))
     return page("Username check", "<p>Thanks, the request was recorded.</p>")
 
 
@@ -258,20 +291,26 @@ async def api_login(request: Request) -> JSONResponse:
     body = await request.json()
     query = f"SELECT id FROM users WHERE email = '{body.get('email', '')}' AND password = '{body.get('password', '')}'"
     try:
-        row = db().execute(query).fetchone()
+        rows = run(query)
+        row = rows[0] if rows else None
     except sqlite3.Error as exc:
         return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=500)
-    return JSONResponse({"message": "welcome" if row else "invalid credentials"}, status_code=200 if row else 401)
+    return JSONResponse(
+        {"message": "welcome" if row else "invalid credentials"}, status_code=200 if row else 401
+    )
 
 
 @app.post("/api/login-safe")
 async def api_login_safe(request: Request) -> JSONResponse:
     body = await request.json()
-    row = db().execute(
+    rows = run(
         "SELECT id FROM users WHERE email = ? AND password = ?",
         (str(body.get("email", "")), str(body.get("password", ""))),
-    ).fetchone()
-    return JSONResponse({"message": "welcome" if row else "invalid credentials"}, status_code=200 if row else 401)
+    )
+    row = rows[0] if rows else None
+    return JSONResponse(
+        {"message": "welcome" if row else "invalid credentials"}, status_code=200 if row else 401
+    )
 
 
 # ---------------------------------------------------------------- redirects, CORS, cookies
@@ -305,7 +344,10 @@ def api_stats() -> JSONResponse:
 
 @app.get("/account")
 def account() -> HTMLResponse:
-    response = page("Account", "<p>Signed in as alice.</p><p><a href='/api/me'>Profile API</a> · <a href='/api/stats'>Stats API</a></p>")
+    response = page(
+        "Account",
+        "<p>Signed in as alice.</p><p><a href='/api/me'>Profile API</a> · <a href='/api/stats'>Stats API</a></p>",
+    )
     response.set_cookie("session", "c2Vzc2lvbi1hbGljZQ", path="/")
     response.set_cookie("theme", "dark", httponly=True, samesite="lax", path="/")
     return response
@@ -330,23 +372,39 @@ def git_head() -> PlainTextResponse:
 
 @app.get("/.env")
 def dotenv() -> PlainTextResponse:
-    return PlainTextResponse("DATABASE_URL=postgres://app:app@db/app\nSECRET_KEY=lab-not-a-real-secret\nDEBUG=true\n")
+    return PlainTextResponse(
+        "DATABASE_URL=postgres://app:app@db/app\nSECRET_KEY=lab-not-a-real-secret\nDEBUG=true\n"
+    )
 
 
 @app.get("/static/jquery-3.4.1.min.js")
 def jquery() -> Response:
     # Only the banner of the real file: enough to fingerprint the version.
-    return Response("/*! jQuery v3.4.1 | (c) JS Foundation and other contributors | jquery.org/license */\nwindow.jQuery=window.$=function(){};\n", media_type="application/javascript")
+    return Response(
+        "/*! jQuery v3.4.1 | (c) JS Foundation and other contributors | jquery.org/license */\nwindow.jQuery=window.$=function(){};\n",
+        media_type="application/javascript",
+    )
 
 
 @app.get("/static/app.js")
 def app_js() -> Response:
-    return Response("console.log('vulnlab');\n//# sourceMappingURL=app.js.map\n", media_type="application/javascript")
+    return Response(
+        "console.log('vulnlab');\n//# sourceMappingURL=app.js.map\n",
+        media_type="application/javascript",
+    )
 
 
 @app.get("/static/app.js.map")
 def app_js_map() -> JSONResponse:
-    return JSONResponse({"version": 3, "file": "app.js", "sources": ["src/app.ts", "src/secrets.ts"], "names": [], "mappings": "AAAA"})
+    return JSONResponse(
+        {
+            "version": 3,
+            "file": "app.js",
+            "sources": ["src/app.ts", "src/secrets.ts"],
+            "names": [],
+            "mappings": "AAAA",
+        }
+    )
 
 
 @app.get("/{path:path}")

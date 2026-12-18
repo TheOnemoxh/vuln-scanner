@@ -84,10 +84,20 @@ class CorsDetector(Detector):
             return None
 
     async def scan_site(self, ctx: ScanContext) -> Iterable[Finding]:
-        origins = sorted({f"{urlsplit(p.url).scheme}://{urlsplit(p.url).netloc}" for p in ctx.crawl.pages})
+        origins = sorted(
+            {f"{urlsplit(p.url).scheme}://{urlsplit(p.url).netloc}" for p in ctx.crawl.pages}
+        )
         targets = [o + "/" for o in origins]
-        api = [t.full_url for t in ctx.crawl.templates.values() if t.method == "GET" and any(h in t.url for h in API_HINTS)]
-        api += [p.url for p in ctx.crawl.pages if "json" in p.content_type or any(h in p.url for h in API_HINTS)]
+        api = [
+            t.full_url
+            for t in ctx.crawl.templates.values()
+            if t.method == "GET" and any(h in t.url for h in API_HINTS)
+        ]
+        api += [
+            p.url
+            for p in ctx.crawl.pages
+            if "json" in p.content_type or any(h in p.url for h in API_HINTS)
+        ]
         targets += sorted(set(api))[:10]
         findings: list[Finding] = []
         wildcard_seen: set[str] = set()
@@ -103,7 +113,9 @@ class CorsDetector(Detector):
             if acao == evil:
                 second = f"https://{random_token()}.webprobe-evil.example"
                 again = await self._probe(ctx, url, second)
-                confirmed = again is not None and again.headers.get("access-control-allow-origin") == second
+                confirmed = (
+                    again is not None and again.headers.get("access-control-allow-origin") == second
+                )
                 rule = REFLECTED_CREDENTIALS if creds else REFLECTED
                 findings.append(
                     rule.finding(

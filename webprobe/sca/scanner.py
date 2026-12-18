@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,9 @@ def findings_for(package: PackageRef, records: list[dict[str, Any]], url: str) -
             url=url,
             title=f"{package.name}@{package.version}: {summary or vuln}",
             severity=severity,
-            description=(record.get("details") or summary or VULNERABLE_DEPENDENCY.description)[:2000],
+            description=(record.get("details") or summary or VULNERABLE_DEPENDENCY.description)[
+                :2000
+            ],
             references=references,
             evidence=f"{package.ecosystem} package {package.name} {package.version} is affected by "
             f"{vuln} ({record['id']}).",
@@ -127,13 +130,16 @@ async def scan_packages(
     return findings
 
 
-async def scan_path(root: Path, source: VulnerabilitySource) -> tuple[list[Finding], list[Path], int]:
-    files = list(lockfiles.discover(root))
+async def scan_path(
+    root: Path, source: VulnerabilitySource
+) -> tuple[list[Finding], list[Path], int]:
+    files = await asyncio.to_thread(lambda: list(lockfiles.discover(root)))
+    base = root if await asyncio.to_thread(root.is_dir) else root.parent
     packages: list[PackageRef] = []
     for path in files:
-        for package in lockfiles.read(path):
+        for package in await asyncio.to_thread(lockfiles.read, path):
             try:
-                relative = path.relative_to(root if root.is_dir() else root.parent)
+                relative = path.relative_to(base)
             except ValueError:
                 relative = path
             packages.append(package.model_copy(update={"source": relative.as_posix()}))

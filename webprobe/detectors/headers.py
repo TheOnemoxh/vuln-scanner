@@ -101,7 +101,9 @@ def csp_weaknesses(policy: str) -> list[str]:
     if script is None:
         problems.append("no script-src or default-src directive, so scripts may load from anywhere")
         return problems
-    has_nonce_or_hash = any(s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for s in script)
+    has_nonce_or_hash = any(
+        s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for s in script
+    )
     if "'unsafe-inline'" in script and not has_nonce_or_hash and "'strict-dynamic'" not in script:
         problems.append("script-src allows 'unsafe-inline', so injected inline scripts run")
     if "'unsafe-eval'" in script:

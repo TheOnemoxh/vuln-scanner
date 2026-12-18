@@ -47,7 +47,7 @@ class History:
             "ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
-        return [tuple(row) for row in rows]  # type: ignore[misc]
+        return [tuple(row) for row in rows]
 
     def get(self, scan_id: int) -> ScanResult:
         row = self.db.execute("SELECT result FROM scans WHERE id = ?", (scan_id,)).fetchone()

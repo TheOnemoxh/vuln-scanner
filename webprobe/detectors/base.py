@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
 from webprobe.crawler.html import CrawlResult
-from webprobe.http import Response, ScanClient
+from webprobe.http import BudgetExceededError, Response, ScanClient
 from webprobe.models import Finding, Page, RequestTemplate
 from webprobe.rules import Rule, register
 
@@ -81,6 +81,8 @@ class ScanContext:
         if key not in self._cache:
             try:
                 self._cache[key] = await self.client.send(template)
+            except BudgetExceededError:
+                raise
             except Exception:
                 self._cache[key] = None
         return self._cache[key]
@@ -90,6 +92,8 @@ class ScanContext:
         if url not in self._cache:
             try:
                 self._cache[url] = await self.client.request("GET", url, follow_redirects=True)
+            except BudgetExceededError:
+                raise
             except Exception:
                 self._cache[url] = None
         return self._cache[url]
@@ -103,6 +107,8 @@ class ScanContext:
                         "GET", f"{origin}/{random_token(12)}/{random_token(6)}.html"
                     )
                     self._soft404[origin] = Soft404(probe.status, probe.text)
+                except BudgetExceededError:
+                    raise
                 except Exception:  # network trouble: treat as no soft-404
                     self._soft404[origin] = None
             return self._soft404[origin]

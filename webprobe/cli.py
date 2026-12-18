@@ -61,7 +61,9 @@ def _osv_source(offline_db: Path | None, no_osv: bool) -> VulnerabilitySource | 
 
 
 def _print_summary(result: ScanResult, comparison: Comparison | None) -> None:
-    table = Table(title=f"{len(result.findings)} findings for {result.target}", title_justify="left")
+    table = Table(
+        title=f"{len(result.findings)} findings for {result.target}", title_justify="left"
+    )
     table.add_column("Severity")
     table.add_column("Conf.")
     table.add_column("Finding")
@@ -131,15 +133,20 @@ def _finish(
 
 FormatOpt = Annotated[
     list[str] | None,
-    typer.Option("--format", "-f", help="Report formats: html, json, sarif, md (repeat or comma-separate)."),
+    typer.Option(
+        "--format", "-f", help="Report formats: html, json, sarif, md (repeat or comma-separate)."
+    ),
 ]
 OutputOpt = Annotated[Path, typer.Option("--output-dir", "-o", help="Where to write reports.")]
 BaselineOpt = Annotated[
     Path | None, typer.Option(help="Earlier JSON report; only new findings count for --fail-on.")
 ]
-IgnoreOpt = Annotated[Path | None, typer.Option(help="Suppressions file (reason and expiry required).")]
+IgnoreOpt = Annotated[
+    Path | None, typer.Option(help="Suppressions file (reason and expiry required).")
+]
 FailOpt = Annotated[
-    Severity | None, typer.Option(help="Exit with code 1 if findings at or above this severity exist.")
+    Severity | None,
+    typer.Option(help="Exit with code 1 if findings at or above this severity exist."),
 ]
 HistoryOpt = Annotated[bool, typer.Option(help="Save the result in the local scan history.")]
 HistoryDbOpt = Annotated[Path, typer.Option(help="History database.")]
@@ -148,19 +155,35 @@ HistoryDbOpt = Annotated[Path, typer.Option(help="History database.")]
 @app.command()
 def scan(
     target: Annotated[str, typer.Argument(help="Base URL, e.g. http://localhost:3000")],
-    scope_file: Annotated[Path | None, typer.Option("--scope", "-s", help="Scope file (YAML).")] = None,
+    scope_file: Annotated[
+        Path | None, typer.Option("--scope", "-s", help="Scope file (YAML).")
+    ] = None,
     i_have_permission: Annotated[
-        bool, typer.Option("--i-have-permission", help="Confirm you are authorized to test non-local hosts in the scope file.")
+        bool,
+        typer.Option(
+            "--i-have-permission",
+            help="Confirm you are authorized to test non-local hosts in the scope file.",
+        ),
     ] = False,
-    checks: Annotated[list[str] | None, typer.Option("--checks", "-c", help="Only run these checks.")] = None,
-    skip: Annotated[list[str] | None, typer.Option("--skip", help="Do not run these checks.")] = None,
-    browser: Annotated[bool, typer.Option(help="Use headless Chromium (SPA crawl, DOM XSS, confirmation).")] = True,
-    time_based: Annotated[bool, typer.Option(help="Run time-based blind SQL injection tests.")] = True,
+    checks: Annotated[
+        list[str] | None, typer.Option("--checks", "-c", help="Only run these checks.")
+    ] = None,
+    skip: Annotated[
+        list[str] | None, typer.Option("--skip", help="Do not run these checks.")
+    ] = None,
+    browser: Annotated[
+        bool, typer.Option(help="Use headless Chromium (SPA crawl, DOM XSS, confirmation).")
+    ] = True,
+    time_based: Annotated[
+        bool, typer.Option(help="Run time-based blind SQL injection tests.")
+    ] = True,
     rate: Annotated[float | None, typer.Option(help="Requests per second.")] = None,
     max_requests: Annotated[int | None, typer.Option(help="Stop after this many requests.")] = None,
     depth: Annotated[int | None, typer.Option(help="Crawl depth.")] = None,
     concurrency: Annotated[int | None, typer.Option(help="Parallel requests.")] = None,
-    offline_db: Annotated[Path | None, typer.Option(help="Use an offline OSV database for JavaScript library CVEs.")] = None,
+    offline_db: Annotated[
+        Path | None, typer.Option(help="Use an offline OSV database for JavaScript library CVEs.")
+    ] = None,
     no_osv: Annotated[bool, typer.Option("--no-osv", help="Do not look up library CVEs.")] = False,
     formats: FormatOpt = None,
     output_dir: OutputOpt = Path("reports"),
@@ -209,6 +232,8 @@ def scan(
             finally:
                 if isinstance(osv, OsvApi):
                     await osv.aclose()
+                elif isinstance(osv, OfflineDb):
+                    osv.close()
 
     try:
         result = asyncio.run(run())
@@ -229,7 +254,9 @@ def scan(
 
 @app.command()
 def deps(
-    path: Annotated[Path, typer.Argument(help="Project directory or lockfile.", exists=True)] = Path("."),
+    path: Annotated[
+        Path, typer.Argument(help="Project directory or lockfile.", exists=True)
+    ] = Path("."),
     offline_db: Annotated[Path | None, typer.Option(help="Use an offline OSV database.")] = None,
     formats: FormatOpt = None,
     output_dir: OutputOpt = Path("reports"),
@@ -253,6 +280,8 @@ def deps(
             finally:
                 if isinstance(source, OsvApi):
                     await source.aclose()
+                elif isinstance(source, OfflineDb):
+                    source.close()
         result.findings = sorted(findings, key=lambda f: (-f.severity.rank, f.title))
         result.stats = ScanStats(endpoints=count, duration_seconds=round(loop.time() - started, 2))
         if not files:
@@ -276,12 +305,16 @@ def deps(
 
 @app.command("osv-sync")
 def osv_sync(
-    ecosystem: Annotated[list[str], typer.Option(help="OSV ecosystems to download.")] = ["npm", "PyPI"],  # noqa: B006
-    db: Annotated[Path, typer.Option(help="Offline database path.")] = Path.home() / ".webprobe" / "osv.db",
+    ecosystem: Annotated[
+        list[str] | None, typer.Option(help="OSV ecosystems to download (default: npm and PyPI).")
+    ] = None,
+    db: Annotated[Path, typer.Option(help="Offline database path.")] = Path.home()
+    / ".webprobe"
+    / "osv.db",
 ) -> None:
     """Download OSV vulnerability dumps for offline scans."""
     store = OfflineDb(db)
-    for name in ecosystem:
+    for name in ecosystem or ["npm", "PyPI"]:
         with console.status(f"Downloading {name} advisories…"):
             count = asyncio.run(store.sync(name))
         console.print(f"{name}: {count} advisories")
@@ -291,7 +324,9 @@ def osv_sync(
 
 @app.command()
 def report(
-    result_file: Annotated[Path, typer.Argument(help="JSON report from an earlier scan.", exists=True)],
+    result_file: Annotated[
+        Path, typer.Argument(help="JSON report from an earlier scan.", exists=True)
+    ],
     formats: FormatOpt = None,
     output_dir: OutputOpt = Path("reports"),
 ) -> None:

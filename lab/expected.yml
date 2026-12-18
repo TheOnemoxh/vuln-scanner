@@ -1,0 +1,46 @@
+# Ground truth for Vulnlab. Paths are relative to the lab's base URL.
+# `expected`: the scanner must report these (rule ids; a trailing * matches a family).
+# `safe`: fixed twins of vulnerable routes; any finding of the listed family here is a
+# false positive. Injection findings (xss-*, sqli-*, open-redirect) anywhere not listed
+# under `expected` also count as false positives.
+target: vulnlab
+expected:
+  - {rule: xss-reflected, path: /xss/search, param: q}
+  - {rule: xss-reflected, path: /xss/profile, param: name}
+  - {rule: xss-reflected, path: /xss/greet, param: user}
+  - {rule: xss-reflected, path: /xss/comment, param: text}
+  - {rule: xss-dom, path: /xss/dom, param: "#", browser: true}
+  - {rule: sqli-*, path: /sqli/products, param: category}
+  - {rule: sqli-*, path: /sqli/item, param: id}
+  - {rule: sqli-time, path: /sqli/check, param: user}
+  - {rule: sqli-*, path: /api/login, param: [email, password], browser: true}
+  - {rule: open-redirect, path: /go, param: next}
+  - {rule: cors-reflected-origin-credentials, path: /api/me}
+  - {rule: cors-wildcard, path: /}
+  - {rule: cookie-missing-httponly, path: /, param: session}
+  - {rule: missing-csp, path: /}
+  - {rule: missing-clickjacking-protection, path: /}
+  - {rule: missing-permissions-policy, path: /}
+  - {rule: exposed-vcs-metadata, path: /.git/HEAD}
+  - {rule: exposed-secrets-file, path: /.env}
+  - {rule: exposed-source-map, path: /static/app.js.map}
+  - {rule: stack-trace-disclosure, path: /debug/error}
+  - {rule: version-disclosure, path: /, param: x-powered-by}
+  - {rule: vulnerable-dependency, path: /static/jquery-3.4.1.min.js, osv: true}
+safe:
+  - {rule: xss-*, path: /xss/search-safe}
+  - {rule: xss-*, path: /xss/profile-safe}
+  - {rule: xss-*, path: /xss/greet-safe}
+  - {rule: xss-*, path: /xss/comment-safe}
+  - {rule: xss-*, path: /xss/dom-safe}
+  - {rule: sqli-*, path: /sqli/products-safe}
+  - {rule: sqli-*, path: /sqli/item-safe}
+  - {rule: sqli-*, path: /sqli/check-safe}
+  - {rule: sqli-*, path: /api/login-safe}
+  - {rule: open-redirect, path: /go-safe}
+  - {rule: cookie-*, path: /, param: theme}
+  - {rule: missing-x-content-type-options, path: /}
+  - {rule: missing-referrer-policy, path: /}
+  - {rule: exposed-backup, path: "*"}  # the catch-all route answers 200 for every path
+  - {rule: exposed-dependency-manifest, path: "*"}
+  - {rule: exposed-diagnostics, path: "*"}
