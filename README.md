@@ -32,7 +32,7 @@ It is built to run in CI: a baseline turns "all findings" into "new findings", `
 
 ## The report
 
-One self-contained HTML file: no external requests, an inline script pinned by hash in its own CSP, and every value escaped. Filter by severity, confidence or text; each finding shows what it is, the evidence, the payload, the response, a `curl` command to reproduce it and how to fix it. A copy of the report from the demo above is in [`docs/sample-report/`](docs/sample-report/index.html).
+One self-contained HTML file: no external requests, an inline script pinned by hash in its own CSP, and every value escaped. Filter by severity, confidence or text; each finding shows what it is, the evidence, the payload, the response, a `curl` command to reproduce it and how to fix it. **[Open the live sample report](https://webprobe-report.vercel.app)**, the same scan as the demo above (its source is in [`docs/sample-report/`](docs/sample-report/index.html)).
 
 | Summary | Finding detail |
 | --- | --- |
