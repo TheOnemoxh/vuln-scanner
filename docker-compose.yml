@@ -1,0 +1,26 @@
+# Local playground: two vulnerable targets and the scanner, on a private network.
+#   docker compose up -d vulnlab juice-shop
+#   docker compose run --rm webprobe scan http://vulnlab:8000
+#   docker compose run --rm webprobe scan http://juice-shop:3000 --scope benchmark/juice-shop.scope.yml
+# Reports land in ./reports.
+services:
+  vulnlab:
+    build: ./lab
+    ports: ["127.0.0.1:8000:8000"]
+
+  juice-shop:
+    image: bkimminich/juice-shop:v20.0.0
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/rest/admin/application-version').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  webprobe:
+    build: .
+    profiles: ["tools"]
+    volumes:
+      - ./reports:/work/reports
+      - ./benchmark:/work/benchmark:ro
+    command: ["--help"]
