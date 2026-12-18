@@ -1,0 +1,120 @@
+name: webprobe scan
+description: Scan a web application you own for XSS, SQL injection, misconfigurations and vulnerable dependencies.
+author: Molina Romero Samuel David
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  target:
+    description: Base URL to scan (for example http://localhost:3000). Leave empty to scan only dependencies.
+    required: false
+    default: ""
+  scope:
+    description: Path to a scope.yml file. Required to scan anything that is not localhost or a private address.
+    required: false
+    default: ""
+  deps-path:
+    description: Directory or lockfile to check for vulnerable dependencies. Leave empty to skip.
+    required: false
+    default: ""
+  fail-on:
+    description: Fail the step when a finding at or above this severity is present (critical, high, medium, low, info, none).
+    required: false
+    default: high
+  formats:
+    description: Space-separated report formats (html json sarif md).
+    required: false
+    default: html json sarif md
+  output-dir:
+    description: Directory where reports are written.
+    required: false
+    default: webprobe-reports
+  baseline:
+    description: Path to a previous JSON report. Only new findings count towards fail-on.
+    required: false
+    default: ""
+  browser:
+    description: Use headless Chromium for SPA crawling, DOM XSS and XSS confirmation.
+    required: false
+    default: "true"
+  extra-args:
+    description: Extra arguments passed to `webprobe scan`, split on whitespace.
+    required: false
+    default: ""
+
+outputs:
+  report-dir:
+    description: Directory with the generated reports.
+    value: ${{ steps.run.outputs.report-dir }}
+  sarif:
+    description: Path to the SARIF report, if one was generated.
+    value: ${{ steps.run.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v7
+      with:
+        python-version: "3.13"
+
+    - name: Install webprobe
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        WANT_BROWSER: ${{ inputs.browser }}
+      run: |
+        set -euo pipefail
+        extra=""
+        if [ "$WANT_BROWSER" = "true" ]; then extra="[browser]"; fi
+        uv tool install --quiet "${ACTION_PATH}${extra}"
+        if [ "$WANT_BROWSER" = "true" ]; then
+          "$(uv tool dir)/webprobe/bin/playwright" install --with-deps --only-shell chromium
+        fi
+
+    - name: Run webprobe
+      id: run
+      shell: bash
+      env:
+        WP_TARGET: ${{ inputs.target }}
+        WP_SCOPE: ${{ inputs.scope }}
+        WP_DEPS: ${{ inputs.deps-path }}
+        WP_FAIL_ON: ${{ inputs.fail-on }}
+        WP_FORMATS: ${{ inputs.formats }}
+        WP_OUT: ${{ inputs.output-dir }}
+        WP_BASELINE: ${{ inputs.baseline }}
+        WP_BROWSER: ${{ inputs.browser }}
+        WP_EXTRA: ${{ inputs.extra-args }}
+      run: |
+        set -euo pipefail
+        if [ -z "$WP_TARGET" ] && [ -z "$WP_DEPS" ]; then
+          echo "::error::Set at least one of the inputs 'target' or 'deps-path'."
+          exit 2
+        fi
+        mkdir -p "$WP_OUT"
+        echo "report-dir=$WP_OUT" >> "$GITHUB_OUTPUT"
+
+        formats=()
+        for f in $WP_FORMATS; do formats+=(--format "$f"); done
+        gate=()
+        if [ -n "$WP_FAIL_ON" ] && [ "$WP_FAIL_ON" != "none" ]; then gate=(--fail-on "$WP_FAIL_ON"); fi
+
+        status=0
+        if [ -n "$WP_TARGET" ]; then
+          args=(scan "$WP_TARGET" "${formats[@]}" --output-dir "$WP_OUT" --no-history "${gate[@]}")
+          if [ -n "$WP_BASELINE" ]; then args+=(--baseline "$WP_BASELINE"); fi
+          if [ -n "$WP_SCOPE" ]; then args+=(--scope "$WP_SCOPE"); fi
+          if [ "$WP_BROWSER" != "true" ]; then args+=(--no-browser); fi
+          extra=()
+          if [ -n "$WP_EXTRA" ]; then read -r -a extra <<< "$WP_EXTRA"; fi
+          webprobe "${args[@]}" "${extra[@]}" || status=$?
+        fi
+        if [ -n "$WP_DEPS" ]; then
+          mkdir -p "$WP_OUT/deps"
+          webprobe deps "$WP_DEPS" "${formats[@]}" --output-dir "$WP_OUT/deps" "${gate[@]}" || { s=$?; [ "$status" -ne 0 ] || status=$s; }
+        fi
+
+        if [ -f "$WP_OUT/webprobe-report.sarif" ]; then
+          echo "sarif=$WP_OUT/webprobe-report.sarif" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$status"

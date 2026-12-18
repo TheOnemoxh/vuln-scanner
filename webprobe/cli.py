@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -268,7 +269,8 @@ def deps(
 ) -> None:
     """Check lockfiles (npm, yarn, pip, poetry, uv, pipenv) for known vulnerabilities."""
     source = _osv_source(offline_db, False)
-    assert source is not None
+    if source is None:  # pragma: no cover - _osv_source only returns None for no_osv
+        raise typer.Exit(2)
 
     async def run() -> ScanResult:
         result = ScanResult(scanner_version=__version__, target=str(path), kind="deps")
@@ -290,7 +292,14 @@ def deps(
             console.print(f"Checked {count} packages from {len(files)} lockfile(s)")
         return result
 
-    result = asyncio.run(run())
+    try:
+        result = asyncio.run(run())
+    except httpx.HTTPError as exc:
+        console.print(
+            f"[bold red]Could not reach OSV:[/] {exc}. "
+            "Use --offline-db with a database from `webprobe osv-sync`."
+        )
+        raise typer.Exit(3) from exc
     _finish(
         result,
         formats=_split(formats) or ["html", "json"],

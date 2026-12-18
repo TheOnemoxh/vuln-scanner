@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import respx
 import yaml
 from typer.testing import CliRunner
 
@@ -269,6 +270,18 @@ def test_cli_deps(tmp_path: Path) -> None:
         ["deps", str(tmp_path / "out"), "--offline-db", str(db_path), "-o", str(tmp_path / "o2")],
     )
     assert empty.exit_code == 0 and "no supported lockfiles" in empty.output
+
+
+@respx.mock
+def test_cli_deps_osv_unreachable(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/jquery": {"version": "3.4.1"}}}
+    (project / "package-lock.json").write_text(json.dumps(lock))
+    respx.post("https://api.osv.dev/v1/querybatch").mock(side_effect=httpx.ConnectError("down"))
+    result = runner.invoke(app, ["deps", str(project), "-o", str(tmp_path / "out")])
+    assert result.exit_code == 3
+    assert "Could not reach OSV" in result.output
 
 
 def test_cli_missing_offline_db(tmp_path: Path) -> None:
