@@ -130,6 +130,19 @@ def reflection_contexts(body: str, token: str) -> list[Reflection]:
     return found
 
 
+def executes(body: str, marker: int, payload: str) -> bool:
+    """Whether ``alert(marker)`` sits where the browser would run it, not inside a string."""
+    for reflection in reflection_contexts(body, f"alert({marker})"):
+        if reflection.context == "script":
+            return True
+        attribute = reflection.attribute or ""
+        if attribute.startswith("on") and reflection.context.startswith("attr"):
+            return True
+        if attribute in URL_ATTRIBUTES and "javascript:" in payload:
+            return True
+    return False
+
+
 def payloads_for(reflection: Reflection, marker: int) -> list[str]:
     img = f"<img src=x onerror=alert({marker})>"
     svg = f"<svg onload=alert({marker})>"
@@ -195,6 +208,8 @@ class ReflectedXssDetector(Detector):
                 except (httpx.HTTPError, OutOfScopeError):
                     return None
                 if not response.is_html or payload_core not in response.text:
+                    continue
+                if not executes(response.text, marker, payload_core):
                     continue
                 confidence = Confidence.TENTATIVE
                 evidence = (

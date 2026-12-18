@@ -87,7 +87,8 @@ class CorsDetector(Detector):
         origins = sorted({f"{urlsplit(p.url).scheme}://{urlsplit(p.url).netloc}" for p in ctx.crawl.pages})
         targets = [o + "/" for o in origins]
         api = [t.full_url for t in ctx.crawl.templates.values() if t.method == "GET" and any(h in t.url for h in API_HINTS)]
-        targets += sorted(set(api))[:8]
+        api += [p.url for p in ctx.crawl.pages if "json" in p.content_type or any(h in p.url for h in API_HINTS)]
+        targets += sorted(set(api))[:10]
         findings: list[Finding] = []
         wildcard_seen: set[str] = set()
         for url in targets:
