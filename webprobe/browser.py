@@ -88,6 +88,21 @@ INTERACT = r"""
 }
 """
 
+DISMISS = r"""
+() => {
+  const words = /^(dismiss|accept|accept all|agree|i agree|got it|ok|okay|close|continue|me want it!?|allow all)$/i;
+  const scopes = document.querySelectorAll('[role=dialog], [role=alertdialog], .cdk-overlay-container, [class*=cookie], [id*=cookie], [class*=consent], [id*=consent], [aria-label*=cookie i]');
+  let clicked = 0;
+  for (const scope of scopes) {
+    for (const el of scope.querySelectorAll('button, a, [role=button]')) {
+      const label = (el.innerText || el.getAttribute('aria-label') || '').trim();
+      if (words.test(label)) { el.click(); clicked++; }
+    }
+  }
+  return clicked;
+}
+"""
+
 LINKS = r"""
 () => [...document.querySelectorAll('a[href], [routerlink], [ng-reflect-router-link]')]
   .map(el => el.href || el.getAttribute('routerlink') || el.getAttribute('ng-reflect-router-link'))
@@ -256,6 +271,10 @@ class BrowserSession:
 
     async def _interact(self, page: PwPage, result: CrawlResult) -> None:
         """Fill visible inputs and submit, so requests made by forms in SPAs are discovered."""
+        with contextlib.suppress(PlaywrightError):
+            if await page.evaluate(DISMISS):
+                await page.wait_for_timeout(400)
+            await page.keyboard.press("Escape")
         inputs: list[dict[str, Any]] = await page.evaluate(INTERACT)
         if not inputs:
             return
@@ -280,7 +299,7 @@ class BrowserSession:
                     break
         if not submitted:
             with contextlib.suppress(PlaywrightError):
-                await page.press(f'[data-wp-input="{inputs[0]["index"]}"]', "Enter", timeout=2000)
+                await page.press(f'[data-wp-input="{inputs[-1]["index"]}"]', "Enter", timeout=2000)
         await self._settle(page)
         if page.url != start_url and "#/" in page.url:
             result.spa_routes.add(page.url)

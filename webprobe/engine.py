@@ -7,7 +7,7 @@ import logging
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -135,7 +135,7 @@ class Scanner:
         browser: BrowserSession | None,
         result: ScanResult,
     ) -> list[Finding]:
-        seeds = [target, *self.scope.seeds]
+        seeds = [target, *(urljoin(target, seed) for seed in self.scope.seeds)]
         self.progress("crawl", f"crawling {target}")
         crawl = await HtmlCrawler(
             client, max_depth=self.scope.max_depth, max_pages=self.scope.max_pages
@@ -154,6 +154,8 @@ class Scanner:
         result.stats.endpoints = len(crawl.templates)
         result.stats.injection_points = sum(len(t.injection_points()) for t in crawl.templates.values())
 
+        for detector in self.detectors:
+            client.observers.append(detector.observe)
         findings: list[Finding] = []
         origins = sorted({f"{urlsplit(u).scheme}://{urlsplit(u).netloc}" for u in seeds})
         active = [d for d in self.detectors if not d.requires_browser or browser is not None]

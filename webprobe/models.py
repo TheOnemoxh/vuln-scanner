@@ -253,7 +253,7 @@ def normalize_url(url: str) -> str:
         host = f"{host}:{port}"
     names = sorted({k for k, _ in parse_qsl(parts.query, keep_blank_values=True)})
     query = "&".join(names)
-    path = parts.path or "/"
+    path = parts.path.rstrip("/") or "/"
     fragment = parts.fragment.split("?", 1)[0] if parts.fragment else ""
     out = f"{parts.scheme.lower()}://{host}{path}"
     if query:

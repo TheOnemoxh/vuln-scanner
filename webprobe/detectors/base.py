@@ -122,6 +122,10 @@ class Detector:
         if cls.rules:
             register(*cls.rules)
 
+    def observe(self, response: Response) -> None:
+        """Called for every response the scan receives, including detector traffic."""
+        return None
+
     async def scan_origin(self, origin: str, ctx: ScanContext) -> Iterable[Finding]:
         return ()
 

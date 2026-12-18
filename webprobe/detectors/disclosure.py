@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 from webprobe.detectors.base import Detector, ScanContext
+from webprobe.http import Response
 from webprobe.models import Finding, HttpExchange, Page, Severity
 from webprobe.rules import Rule
 
@@ -55,6 +56,7 @@ HAS_VERSION = re.compile(r"\d+\.\d+")
 STACK_PATTERNS = [
     re.compile(r"Traceback \(most recent call last\):"),
     re.compile(r"^\s+at [\w$.<>]+ \(?[^)\s]+\.(?:js|ts|mjs|cjs):\d+:\d+\)?", re.MULTILINE),
+    re.compile(r"\bat [\w$.&;<>]+ \(/[^)\s]+\.(?:js|ts|mjs|cjs):\d+:\d+\)"),
     re.compile(r"\bat [\w.$]+\([\w]+\.java:\d+\)"),
     re.compile(r"Exception in thread \"[^\"]+\""),
     re.compile(r"System\.[\w.]+Exception: .+\n\s+at "),
@@ -81,6 +83,30 @@ class DisclosureDetector(Detector):
     name = "Information disclosure"
     kind = "passive"
     rules = (VERSION_BANNER, STACK_TRACE, DIRECTORY_LISTING)
+
+    def __init__(self) -> None:
+        self._traces: dict[str, Finding] = {}
+
+    def observe(self, response: Response) -> None:
+        """Error pages triggered by other checks also count, once per path."""
+        if response.status < 500 or len(self._traces) >= 20:
+            return
+        path = response.url.split("?", 1)[0]
+        trace = find_stack_trace(response.text)
+        if not trace:
+            return
+        parts = urlsplit(path)
+        key = f"{parts.netloc}|{trace}"  # one finding per distinct trace, not per URL
+        if key not in self._traces:
+            self._traces[key] = STACK_TRACE.finding(
+                url=path,
+                method=response.request_method,
+                evidence=trace,
+                exchange=response.exchange(trace, width=1500),
+            )
+
+    async def scan_site(self, ctx: ScanContext) -> Iterable[Finding]:
+        return list(self._traces.values())
 
     async def scan_page(self, page: Page, ctx: ScanContext) -> Iterable[Finding]:
         findings: list[Finding] = []

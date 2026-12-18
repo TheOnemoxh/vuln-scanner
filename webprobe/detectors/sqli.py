@@ -83,6 +83,9 @@ DB_ERRORS: dict[str, list[re.Pattern[str]]] = {
     ],
     "Generic": [
         re.compile(r"SequelizeDatabaseError"),
+        re.compile(r"sequelize/lib/dialects/\w+/query\.js"),
+        re.compile(r"node_modules/(?:mysql2?|pg|sqlite3|better-sqlite3|tedious)/lib/"),
+        re.compile(r"sqlalchemy\.exc\.\w+Error|django\.db\.utils\.\w+Error|java\.sql\.SQLException"),
         re.compile(r"SQL syntax.*?error", re.IGNORECASE),
     ],
 }  # fmt: skip

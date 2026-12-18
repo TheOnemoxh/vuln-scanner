@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import httpx
@@ -115,6 +115,7 @@ class ScanClient:
         self.semaphore = asyncio.Semaphore(scope.concurrency)
         self.requests = 0
         self.errors = 0
+        self.observers: list[Callable[[Response], None]] = []
         headers = {"User-Agent": USER_AGENT, **scope.auth.headers}
         self._client = httpx.AsyncClient(
             headers=headers,
@@ -185,7 +186,10 @@ class ScanClient:
                     return await self.request(
                         "GET", next_url, headers=headers, follow_redirects=True, retries=retries
                     )
-            return Response(raw, elapsed)
+            response = Response(raw, elapsed)
+            for observer in self.observers:
+                observer(response)
+            return response
 
     async def send(
         self,

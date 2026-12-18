@@ -20,7 +20,7 @@ import yaml
 from pydantic import BaseModel, Field, field_validator
 
 LOCAL_SUFFIXES = (".localhost", ".local", ".test", ".internal", ".lan", ".home.arpa", ".example")
-DEFAULT_EXCLUDES = [r"/logout", r"/log-out", r"/signout", r"/sign-out", r"/delete"]
+DEFAULT_EXCLUDES = [r"/logout", r"/log-out", r"/signout", r"/sign-out", r"/delete", r"/socket\.io/"]
 
 
 class OutOfScopeError(Exception):

@@ -95,7 +95,12 @@ class DomXssDetector(Detector):
         tested: set[tuple[str, str]] = set()
         for url in list(dict.fromkeys(candidates))[:MAX_PAGES]:
             for name, location, template in sources(url):
-                key = (template.split("?")[0] if location is ParamLocation.HASH else urldefrag(url)[0], name)
+                if location is ParamLocation.HASH and name != "#":
+                    # The same client-side route is reachable from any path of the app.
+                    parts = urlsplit(url)
+                    key = (f"{parts.netloc}#{urldefrag(template)[1].split('?')[0]}", name)
+                else:
+                    key = (urldefrag(url)[0], name)
                 if key in tested:
                     continue
                 tested.add(key)
