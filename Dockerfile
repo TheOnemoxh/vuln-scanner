@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-slim AS build
+FROM python:3.15-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 WORKDIR /app
@@ -7,7 +7,7 @@ COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY webprobe ./webprobe
 RUN uv sync --frozen --no-dev --extra browser --no-editable
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 LABEL org.opencontainers.image.title="webprobe" \
       org.opencontainers.image.description="Web vulnerability scanner for applications you own" \
       org.opencontainers.image.source="https://github.com/TheOnemoxh/vuln-scanner" \
