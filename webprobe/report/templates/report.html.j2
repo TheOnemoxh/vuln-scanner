@@ -127,6 +127,23 @@ footer { color: var(--ink-3); font-size: 12.5px; padding: 26px 0 50px; }
   {% for warning in result.warnings %}<div class="warn">{{ warning }}</div>{% endfor %}
 </section>
 
+{% if result.kind == "web" %}
+<section>
+  <h2>Coverage</h2>
+  <p>Mode <b>{{ result.stats.mode }}</b> ·
+  {% if result.stats.complete %}the scan finished within its limits{% else %}<b>incomplete</b>: the request budget ran out or the scan stopped early, so missing findings do not mean the application is clean{% endif %}.
+  {{ result.stats.pages }} pages crawled, {{ result.stats.browser_requests }} of {{ result.stats.requests }} requests sent by the browser{% if result.stats.skipped_endpoints %}, {{ result.stats.skipped_endpoints }} endpoints not tested in this mode{% endif %}{% if result.stats.errors %}, {{ result.stats.errors }} failed requests or check errors{% endif %}.</p>
+  {% if result.stats.detectors %}
+  <table>
+    <thead><tr><th>Check</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Findings</th><th class="num" title="Summed over parallel tasks">Busy time</th></tr></thead>
+    <tbody>
+    {% for name, run in result.stats.detectors|dictsort %}<tr><td class="mono">{{ name }}{% if run.crashed %} (crashed){% endif %}</td><td class="num">{{ run.requests }}</td><td class="num">{{ run.errors }}</td><td class="num">{{ run.findings }}</td><td class="num">{{ "%.1f"|format(run.duration_seconds) }}s</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
+
 <section>
   <h2>Findings</h2>
   <div class="filters" id="filters">

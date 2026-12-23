@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 import typer
+import yaml
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -24,7 +27,9 @@ from webprobe.baseline import (
     failing,
 )
 from webprobe.detectors.base import ScanOptions
-from webprobe.engine import Scanner
+from webprobe.engine import LoginFailedError, Scanner
+from webprobe.har import HarRecorder
+from webprobe.http import current_detector
 from webprobe.models import ScanResult, ScanStats, Severity
 from webprobe.rules import RULES
 from webprobe.sca.osv import OfflineDb, OsvApi, VulnerabilitySource
@@ -50,6 +55,88 @@ COLORS = {
 
 def _split(values: list[str] | None) -> list[str]:
     return [v.strip() for value in values or [] for v in value.split(",") if v.strip()]
+
+
+def _formats(values: list[str] | None, default: list[str]) -> list[str]:
+    fmts = _split(values) or default
+    unknown = sorted(set(fmts) - set(reports.FORMATS))
+    if unknown:
+        raise typer.BadParameter(
+            f"unknown formats: {', '.join(unknown)} (choose from {', '.join(reports.FORMATS)})",
+            param_hint="--format",
+        )
+    return fmts
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line, with the running check, for log shippers and CI."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry: dict[str, Any] = {
+            "time": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "check": current_detector.get(),
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            entry["error"] = self.formatException(record.exc_info)
+        return json.dumps(entry, ensure_ascii=False)
+
+
+def _configure_logging(verbose: bool, log_file: Path | None, log_format: str) -> None:
+    handler: logging.Handler
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(log_file, encoding="utf-8")
+    else:
+        handler = logging.StreamHandler()
+    if log_format == "json":
+        handler.setFormatter(JsonFormatter())
+    else:
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.handlers = [handler]
+    root.setLevel(logging.DEBUG if verbose or log_file is not None else logging.WARNING)
+    for noisy in ("httpx", "httpcore", "asyncio"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _parse_headers(values: list[str] | None) -> dict[str, str]:
+    headers = {}
+    for value in values or []:
+        name, sep, content = value.partition(":")
+        if not sep or not name.strip():
+            raise typer.BadParameter(
+                f"expected 'Name: value', got {value!r}", param_hint="--header"
+            )
+        headers[name.strip()] = content.strip()
+    return headers
+
+
+def _user_error(message: str) -> typer.Exit:
+    console.print(f"[bold red]Error:[/] {escape(message)}")
+    return typer.Exit(2)
+
+
+def _load_scope(path: Path | None, overrides: dict[str, Any], headers: dict[str, str]) -> Scope:
+    """Read the scope file and apply the command line options, validating the result."""
+    try:
+        data = Scope.load(path).model_dump()
+        data.update({k: v for k, v in overrides.items() if v is not None})
+        if headers:
+            data["auth"]["headers"] = data["auth"]["headers"] | headers
+        return Scope.model_validate(data)
+    except yaml.YAMLError as exc:
+        raise _user_error(f"{path} is not valid YAML: {exc}") from exc
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in err['loc']) or 'scope'}: {err['msg']}"
+            for err in exc.errors()
+        )
+        raise _user_error(f"invalid scope: {problems}") from exc
+    except (ValueError, OSError) as exc:
+        raise _user_error(str(exc)) from exc
 
 
 def _osv_source(offline_db: Path | None, no_osv: bool) -> VulnerabilitySource | None:
@@ -105,20 +192,22 @@ def _finish(
     history: bool,
     history_db: Path,
 ) -> None:
-    if ignore_file is not None and ignore_file.exists():
-        suppressed, warnings = apply_suppressions(result, SuppressionFile.load(ignore_file))
-        result.warnings += warnings
-        if suppressed:
-            console.print(f"{len(suppressed)} findings suppressed by {ignore_file}")
-    comparison = compare(result, reports.load(baseline)) if baseline is not None else None
+    try:
+        if ignore_file is not None and ignore_file.exists():
+            suppressed, warnings = apply_suppressions(result, SuppressionFile.load(ignore_file))
+            result.warnings += warnings
+            if suppressed:
+                console.print(f"{len(suppressed)} findings suppressed by {ignore_file}")
+        comparison = compare(result, reports.load(baseline)) if baseline is not None else None
+    except (ValidationError, yaml.YAMLError, ValueError, OSError) as exc:
+        raise _user_error(f"could not read the suppressions file or the baseline: {exc}") from exc
     written = reports.write(result, formats, output_dir, comparison=comparison)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(reports.render(result, "md", comparison))
     if history:
-        store = History(history_db)
-        scan_id = store.save(result)
-        store.close()
+        with History(history_db) as store:
+            scan_id = store.save(result)
         console.print(f"Saved as scan #{scan_id} in {history_db}")
     _print_summary(result, comparison)
     for path in written:
@@ -181,8 +270,44 @@ def scan(
     ] = True,
     rate: Annotated[float | None, typer.Option(help="Requests per second.")] = None,
     max_requests: Annotated[int | None, typer.Option(help="Stop after this many requests.")] = None,
+    max_pages: Annotated[int | None, typer.Option(help="Crawl at most this many pages.")] = None,
     depth: Annotated[int | None, typer.Option(help="Crawl depth.")] = None,
     concurrency: Annotated[int | None, typer.Option(help="Parallel requests.")] = None,
+    mode: Annotated[
+        str | None,
+        typer.Option(
+            help="safe (GET/HEAD/OPTIONS only), standard (adds POST; default) or aggressive "
+            "(adds PUT/PATCH/DELETE; needs --allow-state-changes)."
+        ),
+    ] = None,
+    allow_state_changes: Annotated[
+        bool | None,
+        typer.Option(
+            "--allow-state-changes", help="Allow requests that may change data (aggressive mode)."
+        ),
+    ] = None,
+    header: Annotated[
+        list[str] | None,
+        typer.Option("--header", "-H", help="Extra request header, 'Name: value' (repeatable)."),
+    ] = None,
+    proxy: Annotated[
+        str | None, typer.Option(help="Send traffic through this proxy, e.g. Burp or ZAP.")
+    ] = None,
+    ca_bundle: Annotated[
+        Path | None, typer.Option(help="PEM file with extra certificate authorities.")
+    ] = None,
+    insecure: Annotated[
+        bool | None, typer.Option("--insecure", help="Do not verify TLS certificates.")
+    ] = None,
+    time_delay: Annotated[
+        float, typer.Option(help="Seconds of delay used by time-based SQL injection payloads.")
+    ] = 2.0,
+    redact: Annotated[
+        bool, typer.Option(help="Mask secrets (tokens, cookies, passwords) in reports.")
+    ] = True,
+    har: Annotated[
+        Path | None, typer.Option(help="Save all HTTP traffic of the scan as a HAR file.")
+    ] = None,
     offline_db: Annotated[
         Path | None, typer.Option(help="Use an offline OSV database for JavaScript library CVEs.")
     ] = None,
@@ -195,30 +320,42 @@ def scan(
     history: HistoryOpt = True,
     history_db: HistoryDbOpt = DEFAULT_DB,
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    log_file: Annotated[Path | None, typer.Option(help="Write debug logs to this file.")] = None,
+    log_format: Annotated[str, typer.Option(help="Log format: text or json.")] = "text",
 ) -> None:
     """Crawl a web application and test it for vulnerabilities."""
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.WARNING)
-    scope = Scope.load(scope_file)
-    overrides = {
-        "rate_limit": rate,
-        "max_requests": max_requests,
-        "max_depth": depth,
-        "concurrency": concurrency,
-    }
-    scope = scope.model_copy(
-        update={k: v for k, v in overrides.items() if v is not None}
-        | {"permission_acknowledged": i_have_permission}
+    if log_format not in ("text", "json"):
+        raise typer.BadParameter("choose text or json", param_hint="--log-format")
+    if not 0 < time_delay <= 30:
+        raise typer.BadParameter("must be between 0 and 30 seconds", param_hint="--time-delay")
+    _configure_logging(verbose, log_file, log_format)
+    scope = _load_scope(
+        scope_file,
+        {
+            "rate_limit": rate,
+            "max_requests": max_requests,
+            "max_pages": max_pages,
+            "max_depth": depth,
+            "concurrency": concurrency,
+            "mode": mode,
+            "allow_state_changes": allow_state_changes,
+            "proxy": proxy,
+            "ca_bundle": str(ca_bundle) if ca_bundle else None,
+            "insecure": insecure,
+            "permission_acknowledged": i_have_permission,
+        },
+        _parse_headers(header),
     )
     try:
         selected = detectors.select(_split(checks), _split(skip))
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    fmts = _split(formats) or ["html", "json"]
-    unknown = set(fmts) - set(reports.FORMATS)
-    if unknown:
-        raise typer.BadParameter(f"unknown formats: {', '.join(sorted(unknown))}")
+    fmts = _formats(formats, ["html", "json"])
     osv = _osv_source(offline_db, no_osv)
-    options = ScanOptions(time_based=time_based, browser=browser)
+    options = ScanOptions(
+        time_based=time_based, time_delay=time_delay, browser=browser, redact=redact
+    )
+    recorder = HarRecorder() if har is not None else None
 
     async def run() -> ScanResult:
         with console.status("Starting…") as status:
@@ -228,6 +365,7 @@ def scan(
                 options=options,
                 osv=osv,
                 progress=lambda stage, detail: status.update(f"[bold]{stage}[/] {detail}"),
+                observers=[recorder.observe] if recorder else None,
             )
             try:
                 return await scanner.run(target)
@@ -240,8 +378,12 @@ def scan(
     try:
         result = asyncio.run(run())
     except OutOfScopeError as exc:
-        console.print(f"[bold red]Refusing to scan:[/] {exc}")
+        console.print(f"[bold red]Refusing to scan:[/] {escape(str(exc))}")
         raise typer.Exit(2) from exc
+    except LoginFailedError as exc:
+        raise _user_error(str(exc)) from exc
+    if recorder is not None and har is not None:
+        console.print(f"Traffic: {recorder.save(har)} ({len(recorder.entries)} requests)")
     _finish(
         result,
         formats=fmts,
@@ -269,6 +411,7 @@ def deps(
     history_db: HistoryDbOpt = DEFAULT_DB,
 ) -> None:
     """Check lockfiles (npm, yarn, pip, poetry, uv, pipenv) for known vulnerabilities."""
+    fmts = _formats(formats, ["html", "json"])
     source = _osv_source(offline_db, False)
     if source is None:  # pragma: no cover - _osv_source only returns None for no_osv
         raise typer.Exit(2)
@@ -303,7 +446,7 @@ def deps(
         raise typer.Exit(3) from exc
     _finish(
         result,
-        formats=_split(formats) or ["html", "json"],
+        formats=fmts,
         output_dir=output_dir,
         baseline=baseline,
         ignore_file=ignore_file,
@@ -324,11 +467,16 @@ def osv_sync(
 ) -> None:
     """Download OSV vulnerability dumps for offline scans."""
     store = OfflineDb(db)
-    for name in ecosystem or ["npm", "PyPI"]:
-        with console.status(f"Downloading {name} advisories…"):
-            count = asyncio.run(store.sync(name))
-        console.print(f"{name}: {count} advisories")
-    store.close()
+    try:
+        for name in ecosystem or ["npm", "PyPI"]:
+            with console.status(f"Downloading {name} advisories…"):
+                count = asyncio.run(store.sync(name))
+            console.print(f"{name}: {count} advisories")
+    except httpx.HTTPError as exc:
+        console.print(f"[bold red]Download failed:[/] {escape(str(exc))}")
+        raise typer.Exit(3) from exc
+    finally:
+        store.close()
     console.print(f"Offline database: {db}")
 
 
@@ -341,8 +489,12 @@ def report(
     output_dir: OutputOpt = Path("reports"),
 ) -> None:
     """Re-render a JSON result in other formats."""
-    result = reports.load(result_file)
-    for written in reports.write(result, _split(formats) or ["html"], output_dir):
+    fmts = _formats(formats, ["html"])
+    try:
+        result = reports.load(result_file)
+    except (ValueError, ValidationError) as exc:
+        raise _user_error(f"{result_file} is not a Webprobe JSON report") from exc
+    for written in reports.write(result, fmts, output_dir):
         console.print(f"Report: {written}")
 
 
@@ -366,13 +518,12 @@ def list_history(
     limit: int = 20,
 ) -> None:
     """Show recent scans."""
-    store = History(db)
     table = Table()
     for column in ("#", "Target", "Kind", "Started", "Findings", "Worst"):
         table.add_column(column)
-    for row in store.list(limit):
-        table.add_row(*(str(v) if v is not None else "" for v in row))
-    store.close()
+    with History(db) as store:
+        for row in store.list(limit):
+            table.add_row(*(escape(str(v)) if v is not None else "" for v in row))
     Console().print(table)
 
 
@@ -383,9 +534,11 @@ def diff(
     db: Annotated[Path, typer.Option(help="History database.")] = DEFAULT_DB,
 ) -> None:
     """Compare two scans from the history."""
-    store = History(db)
-    comparison = compare(store.get(new), store.get(old))
-    store.close()
+    with History(db) as store:
+        try:
+            comparison = compare(store.get(new), store.get(old))
+        except KeyError as exc:
+            raise _user_error(f"scan #{exc.args[0]} is not in {db}") from exc
     out = Console()
     for label, items, style in (
         ("New", comparison.new, "red"),
@@ -394,7 +547,10 @@ def diff(
     ):
         out.print(f"[bold {style}]{label} ({len(items)})[/]")
         for finding in items:
-            out.print(f"  [{style}]{finding.severity.value:8}[/] {finding.title}  {finding.url}")
+            out.print(
+                f"  [{style}]{finding.severity.value:8}[/] "
+                f"{escape(finding.title)}  {escape(finding.url)}"
+            )
 
 
 @app.callback(invoke_without_command=True)
