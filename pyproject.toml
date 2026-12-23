@@ -11,14 +11,14 @@ dependencies = [
   "pydantic>=2.10",
   "pyyaml>=6.0.2",
   "selectolax>=1.0",
-  "typer>=0.15",
+  "typer>=0.29.5",
   "rich>=13.9",
   "jinja2>=3.1.5",
   "packaging>=24.2",
 ]
 
 [project.optional-dependencies]
-browser = ["playwright>=1.49"]
+browser = ["playwright>=1.66.1"]
 
 [project.scripts]
 webprobe = "webprobe.cli:app"
@@ -34,8 +34,8 @@ dev = [
   "types-pyyaml>=6.0",
   "fastapi>=0.115",
   "uvicorn>=0.32",
-  "python-multipart>=0.0.20",
-  "playwright>=1.49",
+  "python-multipart>=0.0.37",
+  "playwright>=1.66.1",
   "hypothesis>=6.120",
 ]
 
@@ -43,7 +43,7 @@ dev = [
 lab = [
   "fastapi>=0.115",
   "uvicorn>=0.32",
-  "python-multipart>=0.0.20",
+  "python-multipart>=0.0.37",
 ]
 
 [build-system]
