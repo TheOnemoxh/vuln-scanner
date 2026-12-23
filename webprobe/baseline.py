@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import yaml
@@ -69,7 +69,7 @@ def apply_suppressions(
     result: ScanResult, file: SuppressionFile, today: date | None = None
 ) -> tuple[list[Finding], list[str]]:
     """Remove suppressed findings from ``result``. Returns (suppressed, warnings)."""
-    today = today or date.today()
+    today = today or datetime.now(UTC).date()  # UTC, so CI and laptops agree
     active = [s for s in file.suppressions if s.expires >= today]
     warnings = [
         f"suppression for {s.fingerprint or s.rule} expired on {s.expires}; the finding is reported again"

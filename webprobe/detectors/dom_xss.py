@@ -19,7 +19,6 @@ from webprobe.models import Confidence, Finding, ParamLocation, Severity
 from webprobe.rules import Rule
 
 D = "xss-dom"
-MAX_PAGES = 30
 
 DOM_XSS = Rule(
     "xss-dom",
@@ -91,7 +90,9 @@ class DomXssDetector(Detector):
         candidates += [p.url for p in ctx.crawl.pages if p.is_html and p.status == 200]
         findings: list[Finding] = []
         tested: set[tuple[str, str]] = set()
-        for url in list(dict.fromkeys(candidates))[:MAX_PAGES]:
+        unique = list(dict.fromkeys(candidates))
+        ctx.truncated("DOM XSS pages", len(unique), ctx.limits.dom_xss_pages, "dom_xss_pages")
+        for url in unique[: ctx.limits.dom_xss_pages]:
             for name, location, template in sources(url):
                 if location is ParamLocation.HASH and name != "#":
                     # The same client-side route is reachable from any path of the app.

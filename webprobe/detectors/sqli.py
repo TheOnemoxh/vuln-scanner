@@ -10,13 +10,10 @@ import re
 import statistics
 from collections.abc import Iterable
 
-import httpx
-
-from webprobe.detectors.base import Detector, ScanContext, similarity
+from webprobe.detectors.base import Detector, RequestFailed, ScanContext, similarity
 from webprobe.http import BudgetExceededError, Response
 from webprobe.models import Confidence, Finding, InjectionPoint, RequestTemplate, Severity
 from webprobe.rules import Rule
-from webprobe.scope import OutOfScopeError
 
 D = "sqli"
 REFS = (
@@ -149,7 +146,7 @@ class SqliDetector(Detector):
                     finding = await self._time_based(template, point, ctx)
             except BudgetExceededError:
                 raise
-            except (httpx.HTTPError, OutOfScopeError):
+            except RequestFailed:
                 continue
             if finding is not None:
                 findings.append(finding)

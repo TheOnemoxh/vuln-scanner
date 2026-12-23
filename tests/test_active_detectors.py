@@ -4,6 +4,7 @@ import html
 import re
 import sqlite3
 import time
+import weakref
 from urllib.parse import parse_qs
 
 import httpx
@@ -190,6 +191,7 @@ def _sql_app(sleep: bool = False):
             200, headers={"content-type": "text/html"}, text=f"<ul>{names}</ul>{filler}"
         )
 
+    weakref.finalize(handler, db.close)  # close the in-memory database with the app
     return handler
 
 

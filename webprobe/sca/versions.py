@@ -79,42 +79,59 @@ def is_affected(ecosystem: str, version: str, affected: dict[str, Any]) -> bool:
         current = parse(ecosystem, version)
     except ValueError:
         return False
-    for range_ in affected.get("ranges") or []:
-        if range_.get("type") not in ("SEMVER", "ECOSYSTEM"):
+    return any(
+        _in_range(ecosystem, current, range_)
+        for range_ in affected.get("ranges") or []
+        if range_.get("type") in ("SEMVER", "ECOSYSTEM")
+    )
+
+
+def _in_range(ecosystem: str, current: Any, range_: dict[str, Any]) -> bool:
+    events = []
+    for event in range_.get("events") or []:
+        kind, value = next(iter(event.items()))
+        try:
+            point = _lowest(ecosystem) if value == "0" else parse(ecosystem, value)
+        except ValueError:
             continue
-        events = []
-        for event in range_.get("events") or []:
-            kind, value = next(iter(event.items()))
-            try:
-                point = _lowest(ecosystem) if value == "0" else parse(ecosystem, value)
-            except ValueError:
-                continue
-            # At equal versions, apply "introduced" before "fixed"/"last_affected".
-            events.append((point, 0 if kind == "introduced" else 1, kind))
-        events.sort(key=lambda e: (e[0], e[1]))
-        vulnerable = False
-        for point, _, kind in events:
-            if kind == "introduced" and current >= point:
-                vulnerable = True
-            elif kind == "fixed" and current >= point:
-                vulnerable = False
-            elif kind == "last_affected" and current > point:
-                vulnerable = False
-            elif kind == "limit" and current >= point:
-                vulnerable = False
-        if vulnerable:
-            return True
-    return False
+        # At equal versions, apply "introduced" before "fixed"/"last_affected".
+        events.append((point, 0 if kind == "introduced" else 1, kind))
+    events.sort(key=lambda e: (e[0], e[1]))
+    vulnerable = False
+    for point, _, kind in events:
+        if kind == "introduced" and current >= point:
+            vulnerable = True
+        elif kind in ("fixed", "limit") and current >= point:
+            vulnerable = False
+        elif kind == "last_affected" and current > point:
+            vulnerable = False
+    return vulnerable
 
 
-def fixed_versions(affected_entries: Iterable[dict[str, Any]]) -> list[str]:
+def fixed_versions(
+    affected_entries: Iterable[dict[str, Any]], ecosystem: str | None = None
+) -> list[str]:
+    """Versions that fix the advisory, lowest first (unparsable ones keep their order, last)."""
     fixed: list[str] = []
     for affected in affected_entries:
         for range_ in affected.get("ranges") or []:
             for event in range_.get("events") or []:
                 if "fixed" in event and event["fixed"] not in fixed:
                     fixed.append(event["fixed"])
-    return fixed
+    if ecosystem is None:
+        return fixed
+    parsed: list[tuple[Any, str]] = []
+    unparsed: list[str] = []
+    for value in fixed:
+        try:
+            parsed.append((parse(ecosystem, value), value))
+        except ValueError:
+            unparsed.append(value)
+    try:
+        parsed.sort(key=lambda item: item[0])
+    except TypeError:  # pragma: no cover - mixed version types
+        return fixed
+    return [value for _, value in parsed] + unparsed
 
 
 def normalize_name(ecosystem: str, name: str) -> str:

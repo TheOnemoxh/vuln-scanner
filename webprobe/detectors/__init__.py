@@ -9,6 +9,7 @@ from importlib.metadata import entry_points
 from webprobe.detectors.base import Detector
 from webprobe.detectors.cookies import CookiesDetector
 from webprobe.detectors.cors import CorsDetector
+from webprobe.detectors.csrf import CsrfDetector
 from webprobe.detectors.disclosure import DisclosureDetector
 from webprobe.detectors.dom_xss import DomXssDetector
 from webprobe.detectors.exposure import ExposureDetector
@@ -26,6 +27,7 @@ BUILTIN: tuple[type[Detector], ...] = (
     DisclosureDetector,
     ExposureDetector,
     CorsDetector,
+    CsrfDetector,
     ReflectedXssDetector,
     DomXssDetector,
     SqliDetector,

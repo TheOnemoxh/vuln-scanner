@@ -14,12 +14,9 @@ import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-import httpx
-
-from webprobe.detectors.base import Detector, ScanContext, random_token
+from webprobe.detectors.base import Detector, RequestFailed, ScanContext, random_token
 from webprobe.models import Confidence, Finding, InjectionPoint, RequestTemplate, Severity
 from webprobe.rules import Rule
-from webprobe.scope import OutOfScopeError
 
 D = "xss-reflected"
 
@@ -138,39 +135,37 @@ def executes(body: str, marker: int, payload: str) -> bool:
         attribute = reflection.attribute or ""
         if attribute.startswith("on") and reflection.context.startswith("attr"):
             return True
-        if attribute in URL_ATTRIBUTES and "javascript:" in payload:
-            return True
+        # A javascript: URL only runs if it is the whole value, not "/page" + "javascript:...".
+        if attribute in URL_ATTRIBUTES and payload.startswith("javascript:"):
+            pattern = rf"""{re.escape(attribute)}\s*=\s*["']?\s*javascript:alert\({marker}\)"""
+            if re.search(pattern, body, re.IGNORECASE):
+                return True
     return False
+
+
+# Break-out payloads per reflection context. {img}/{svg} are tags that call alert(marker).
+PAYLOADS: dict[str, tuple[str, ...]] = {
+    "html": ("{img}", "{svg}"),
+    "attr-dq": ('">{img}', '" autofocus onfocus=alert({marker}) x="'),
+    "attr-sq": ("'>{img}", "' autofocus onfocus=alert({marker}) x='"),
+    "attr-unquoted": (">{img}", " autofocus onfocus=alert({marker}) "),
+    "url": ("javascript:alert({marker})", '">{img}'),
+    "script-dq": ('";alert({marker});//', "</script>{img}"),
+    "script-sq": ("';alert({marker});//", "</script>{img}"),
+    "script-tpl": ("${{alert({marker})}}", "</script>{img}"),
+    "script": (";alert({marker});//", "</script>{img}"),
+    "comment": ("-->{img}",),
+}
 
 
 def payloads_for(reflection: Reflection, marker: int) -> list[str]:
     img = f"<img src=x onerror=alert({marker})>"
     svg = f"<svg onload=alert({marker})>"
     context = reflection.context
-    if context == "html":
-        return [img, svg]
     if context.startswith("rcdata:"):
-        tag = context.split(":", 1)[1]
-        return [f"</{tag}>{img}"]
-    if context == "attr-dq":
-        return [f'">{img}', f'" autofocus onfocus=alert({marker}) x="']
-    if context == "attr-sq":
-        return [f"'>{img}", f"' autofocus onfocus=alert({marker}) x='"]
-    if context == "attr-unquoted":
-        return [f">{img}", f" autofocus onfocus=alert({marker}) "]
-    if context == "url":
-        return [f"javascript:alert({marker})", f'">{img}']
-    if context == "script-dq":
-        return [f'";alert({marker});//', f"</script>{img}"]
-    if context == "script-sq":
-        return [f"';alert({marker});//", f"</script>{img}"]
-    if context == "script-tpl":
-        return [f"${{alert({marker})}}", f"</script>{img}"]
-    if context == "script":
-        return [f";alert({marker});//", f"</script>{img}"]
-    if context == "comment":
-        return [f"-->{img}"]
-    return [img]
+        return [f"</{context.split(':', 1)[1]}>{img}"]
+    templates = PAYLOADS.get(context, ("{img}",))
+    return [t.format(img=img, svg=svg, marker=marker) for t in templates]
 
 
 class ReflectedXssDetector(Detector):
@@ -194,7 +189,7 @@ class ReflectedXssDetector(Detector):
         token = random_token()
         try:
             probe = await ctx.client.send(template.with_value(point, original + token))
-        except (httpx.HTTPError, OutOfScopeError):
+        except RequestFailed:
             return None
         if not probe.is_html or token not in probe.text:
             return None
@@ -203,11 +198,13 @@ class ReflectedXssDetector(Detector):
             for payload_core in payloads_for(
                 reflection, marker := secrets.randbelow(9 * 10**8) + 10**8
             ):
-                payload = original + payload_core
+                # A javascript: URL must replace the value; elsewhere, append to keep it valid.
+                replace = payload_core.startswith("javascript:")
+                payload = payload_core if replace else original + payload_core
                 attack = template.with_value(point, payload)
                 try:
                     response = await ctx.client.send(attack)
-                except (httpx.HTTPError, OutOfScopeError):
+                except RequestFailed:
                     return None
                 if not response.is_html or payload_core not in response.text:
                     continue
@@ -219,12 +216,22 @@ class ReflectedXssDetector(Detector):
                     + (f" (attribute `{reflection.attribute}`)" if reflection.attribute else "")
                     + "."
                 )
-                if ctx.browser is not None:
+                if replace:
+                    evidence += (
+                        " A javascript: URL runs only when the user follows it, so it is not "
+                        "confirmed automatically."
+                    )
+                elif ctx.browser is not None:
                     executed = await ctx.browser.triggers_alert(attack, str(marker))
                     if executed:
                         confidence = Confidence.FIRM
                         evidence += f" Chromium executed it: alert({marker}) fired."
-                    elif reflection.context != "url":
+                    elif executed is None:
+                        evidence += (
+                            f" Chromium cannot replay a {template.method} request with this kind "
+                            "of body, so it was not confirmed in a browser."
+                        )
+                    else:
                         evidence += " Chromium did not execute it (a filter or CSP may block it)."
                 return REFLECTED_XSS.finding(
                     url=template.url,

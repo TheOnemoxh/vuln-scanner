@@ -18,8 +18,8 @@ jobs:
     name: Lint and types
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -27,15 +27,24 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy webprobe
+      - name: Lab requirements match uv.lock
+        run: |
+          uv export --frozen --only-group lab --no-emit-project -q -o /tmp/lab-requirements.txt
+          diff <(grep -v '^#' lab/requirements.txt) <(grep -v '^#' /tmp/lab-requirements.txt)
+        shell: bash
 
   test:
-    name: Tests (with headless Chromium)
+    name: Tests on Python ${{ matrix.python }} (with headless Chromium)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run playwright install --with-deps --only-shell chromium
@@ -43,18 +52,18 @@ jobs:
         env:
           WEBPROBE_BROWSER_TESTS: "1"
         run: uv run pytest --cov=webprobe --cov-report=term-missing --cov-report=xml --cov-fail-under=90
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: coverage
+          name: coverage-${{ matrix.python }}
           path: coverage.xml
 
   supply-chain:
     name: Dependency audit (dogfooding)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -65,7 +74,7 @@ jobs:
           uvx pip-audit --strict -r /tmp/requirements.txt
       - name: webprobe checks its own lockfile
         run: uv run webprobe deps . --format md --format sarif --output-dir deps-report --fail-on high
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: deps-report
@@ -75,25 +84,39 @@ jobs:
     name: Docker images and Vulnlab benchmark
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
-      - name: Build images
-        run: docker compose --profile tools build vulnlab webprobe
-      - name: Start Vulnlab
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build images (cached between runs)
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: docker-compose.yml
+          targets: vulnlab,webprobe
+          load: true
+          set: |
+            *.cache-from=type=gha
+            *.cache-to=type=gha,mode=max
+      # The next two steps are the README quick start, word for word, so it cannot rot.
+      - name: Start Vulnlab (README)
         run: docker compose up -d --wait vulnlab
-      - name: Scan Vulnlab from the scanner image
+      - name: Scan Vulnlab from the scanner image (README)
+        shell: bash
         run: |
-          mkdir -p reports && chmod 777 reports
+          mkdir -p reports
+          export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
           docker compose run --rm webprobe scan http://vulnlab:8000 \
             --format json --format html --format md --output-dir reports --no-history
       - name: Score against ground truth
+        # bash here means "bash -eo pipefail", so a failing score is not hidden by tee.
+        shell: bash
         run: |
           uv run --frozen python -m benchmark.score lab/expected.yml reports/webprobe-report.json \
             --osv --min-recall 1.0 --max-false-positives 0 | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: vulnlab-report
@@ -105,8 +128,8 @@ jobs:
     name: GitHub Action smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
       - name: Start Vulnlab
@@ -134,3 +157,21 @@ jobs:
           assert not missing, f"missing findings: {missing}"
           print(f"{len(data['findings'])} findings, rules: {sorted(rules)}")
           PY
+
+  codeql:
+    name: CodeQL (Python and workflows)
+    # Code scanning needs a public repository or GitHub Advanced Security.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

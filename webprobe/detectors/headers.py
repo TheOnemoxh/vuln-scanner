@@ -5,13 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-import httpx
-
-from webprobe.detectors.base import Detector, ScanContext
+from webprobe.detectors.base import Detector, RequestFailed, ScanContext
 from webprobe.http import Response
 from webprobe.models import Finding, HttpExchange, Severity
 from webprobe.rules import Rule
-from webprobe.scope import OutOfScopeError
 
 D = "headers"
 MDN = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/"
@@ -176,7 +173,7 @@ class HeadersDetector(Detector):
     async def scan_origin(self, origin: str, ctx: ScanContext) -> Iterable[Finding]:
         try:
             response = await ctx.client.request("GET", origin + "/", follow_redirects=True)
-        except (httpx.HTTPError, OutOfScopeError):
+        except RequestFailed:
             return []
         if not response.is_html:
             return []

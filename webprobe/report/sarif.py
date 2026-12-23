@@ -123,7 +123,11 @@ def render(result: ScanResult) -> dict[str, Any]:
                 "automationDetails": {"id": f"webprobe/{result.kind}/"},
                 "invocations": [
                     {
-                        "executionSuccessful": True,
+                        "executionSuccessful": result.stats.complete,
+                        "toolExecutionNotifications": [
+                            {"level": "warning", "message": {"text": warning}}
+                            for warning in result.warnings
+                        ],
                         "startTimeUtc": result.started_at.isoformat(),
                         **(
                             {"endTimeUtc": result.finished_at.isoformat()}

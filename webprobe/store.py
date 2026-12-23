@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
+from types import TracebackType
 
 from webprobe.models import ScanResult
 
@@ -11,8 +13,14 @@ DEFAULT_DB = Path.home() / ".webprobe" / "history.db"
 
 
 class History:
+    """Reports contain URLs, parameters and evidence from the target, so the database is only
+    readable by its owner."""
+
     def __init__(self, path: Path = DEFAULT_DB) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.touch(mode=0o600, exist_ok=True)
+        if os.name == "posix":
+            path.chmod(0o600)
         self.db = sqlite3.connect(path)
         self.db.execute(
             """CREATE TABLE IF NOT EXISTS scans (
@@ -23,6 +31,17 @@ class History:
 
     def close(self) -> None:
         self.db.close()
+
+    def __enter__(self) -> History:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def save(self, result: ScanResult) -> int:
         worst = max((f.severity for f in result.findings), key=lambda s: s.rank, default=None)

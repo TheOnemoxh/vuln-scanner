@@ -71,7 +71,9 @@ class JsLibrariesDetector(Detector):
 
     async def scan_site(self, ctx: ScanContext) -> Iterable[Finding]:
         packages: list[tuple[str, PackageRef]] = []
-        for script in sorted(ctx.crawl.scripts)[:60]:
+        scripts = sorted(ctx.crawl.scripts)
+        ctx.truncated("JavaScript library checks", len(scripts), ctx.limits.scripts, "scripts")
+        for script in scripts[: ctx.limits.scripts]:
             response = await ctx.get_cached(script)
             text = response.text if response is not None and response.status == 200 else None
             for package in identify(script, text):

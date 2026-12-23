@@ -333,9 +333,9 @@ async def test_offline_sync_downloads_dump(tmp_path: Path) -> None:
 async def test_scan_path(tmp_path: Path) -> None:
     data = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/jquery": {"version": "3.4.1"}}}
     write(tmp_path, "web/package-lock.json", json.dumps(data))
-    db = OfflineDb(tmp_path / "osv.db")
-    db.import_records("npm", [JQUERY_GHSA])
-    findings, files, count = await scan_path(tmp_path, db)
+    with OfflineDb(tmp_path / "osv.db") as db:
+        db.import_records("npm", [JQUERY_GHSA])
+        findings, files, count = await scan_path(tmp_path, db)
     assert count == 1 and len(files) == 1
     assert findings[0].url == "web/package-lock.json"
 

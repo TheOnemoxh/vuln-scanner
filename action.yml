@@ -54,7 +54,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: astral-sh/setup-uv@v7
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         python-version: "3.13"
 
@@ -67,7 +67,11 @@ runs:
         set -euo pipefail
         extra=""
         if [ "$WANT_BROWSER" = "true" ]; then extra="[browser]"; fi
-        uv tool install --quiet "${ACTION_PATH}${extra}"
+        # Install exactly the versions tested in this repository's uv.lock.
+        constraints="$RUNNER_TEMP/webprobe-constraints.txt"
+        uv export --frozen --no-hashes --no-emit-project --no-dev --extra browser \
+          --project "$ACTION_PATH" --quiet > "$constraints"
+        uv tool install --quiet --constraints "$constraints" "${ACTION_PATH}${extra}"
         if [ "$WANT_BROWSER" = "true" ]; then
           "$(uv tool dir)/webprobe/bin/playwright" install --with-deps --only-shell chromium
         fi

@@ -1,11 +1,13 @@
 # Local playground: two vulnerable targets and the scanner, on a private network.
-#   docker compose up -d vulnlab juice-shop
+#   mkdir -p reports && export HOST_UID=$(id -u) HOST_GID=$(id -g)
+#   docker compose up -d --wait vulnlab juice-shop
 #   docker compose run --rm webprobe scan http://vulnlab:8000
 #   docker compose run --rm webprobe scan http://juice-shop:3000 --scope benchmark/juice-shop.scope.yml
-# Reports land in ./reports.
+# Reports land in ./reports, owned by you (HOST_UID/HOST_GID; 10001 if unset).
 services:
   vulnlab:
     build: ./lab
+    image: webprobe-vulnlab:local
     ports: ["127.0.0.1:8000:8000"]
 
   juice-shop:
@@ -19,7 +21,16 @@ services:
 
   webprobe:
     build: .
+    image: webprobe:local
     profiles: ["tools"]
+    # Run as the host user so the scanner can write to the bind-mounted ./reports.
+    user: "${HOST_UID:-10001}:${HOST_GID:-10001}"
+    environment:
+      HOME: /tmp
+    depends_on:
+      vulnlab:
+        condition: service_healthy
+        required: false
     volumes:
       - ./reports:/work/reports
       - ./benchmark:/work/benchmark:ro

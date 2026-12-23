@@ -82,8 +82,10 @@ def markdown(name: str, result: ScanResult, s: Score) -> str:
     lines = [
         "| Target | Expected | Found | Missed | False positives | Precision | Recall |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-        f"| {name} | {len(s.true_positives) + len(s.false_negatives)} | {len(s.true_positives)} "
-        f"| {len(s.false_negatives)} | {len(s.false_positives)} | {s.precision:.0%} | {s.recall:.0%} |",
+        (
+            f"| {name} | {len(s.true_positives) + len(s.false_negatives)} | {len(s.true_positives)} "
+            f"| {len(s.false_negatives)} | {len(s.false_positives)} | {s.precision:.0%} | {s.recall:.0%} |"
+        ),
     ]
     if s.false_negatives:
         lines += [

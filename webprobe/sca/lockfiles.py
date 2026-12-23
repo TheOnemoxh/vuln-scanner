@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import tomllib
 from collections.abc import Callable, Iterator
@@ -15,22 +16,32 @@ from webprobe.sca.versions import normalize_name
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", ".tox", "dist", "build"}
 
 
-def _line_index(text: str) -> Callable[[str], int | None]:
-    lines = text.splitlines()
+# Versions that do not come from a registry, so OSV has nothing to say about them.
+LOCAL_VERSION = re.compile(
+    r"^(file:|link:|workspace:|portal:|git\+|git:|github:|https?:)|^0\.0\.0-use\.local$"
+)
 
-    def find(needle: str) -> int | None:
-        for number, line in enumerate(lines, start=1):
-            if needle in line:
-                return number
-        return None
 
-    return find
+def is_registry_version(version: str) -> bool:
+    return not LOCAL_VERSION.search(version)
+
+
+def _line_index(text: str, pattern: str) -> Callable[[str], int | None]:
+    """Map keys to the first line they appear on, indexed once instead of a scan per package.
+    ``pattern`` must capture the key in group 1."""
+    first: dict[str, int] = {}
+    compiled = re.compile(pattern)
+    for number, line in enumerate(text.splitlines(), start=1):
+        match = compiled.search(line)
+        if match:
+            first.setdefault(match.group(1), number)
+    return first.get
 
 
 def read_package_lock(path: Path) -> list[PackageRef]:
     text = path.read_text()
     data = json.loads(text)
-    find = _line_index(text)
+    find = _line_index(text, r'^\s*"([^"]+)"\s*:\s*\{')
     root = data.get("packages", {}).get("", {})
     direct = {
         *root.get("dependencies", {}),
@@ -42,6 +53,10 @@ def read_package_lock(path: Path) -> list[PackageRef]:
         for key, meta in data["packages"].items():
             if not key or meta.get("link") or "version" not in meta:
                 continue
+            if not is_registry_version(str(meta["version"])) or meta.get("resolved", "").startswith(
+                "file:"
+            ):
+                continue
             name = meta.get("name") or key.rsplit("node_modules/", 1)[-1]
             packages.append(
                 PackageRef(
@@ -49,7 +64,7 @@ def read_package_lock(path: Path) -> list[PackageRef]:
                     name=name,
                     version=meta["version"],
                     source=str(path),
-                    line=find(f'"{key}"'),
+                    line=find(key),
                     direct=key == f"node_modules/{name}" and name in direct,
                 )
             )
@@ -57,14 +72,14 @@ def read_package_lock(path: Path) -> list[PackageRef]:
 
     def walk(deps: dict[str, Any], top: bool) -> None:  # lockfileVersion 1
         for name, meta in deps.items():
-            if "version" in meta and not str(meta["version"]).startswith(("file:", "git")):
+            if "version" in meta and is_registry_version(str(meta["version"])):
                 packages.append(
                     PackageRef(
                         ecosystem="npm",
                         name=name,
                         version=meta["version"],
                         source=str(path),
-                        line=find(f'"{name}"'),
+                        line=find(name),
                         direct=top,
                     )
                 )
@@ -96,6 +111,9 @@ def read_yarn_lock(path: Path) -> list[PackageRef]:
             header_line = number
             continue
         match = _YARN_VERSION.match(line)
+        if match and names and not is_registry_version(match.group(1)):
+            names = []
+            continue
         if match and names:
             for name in names:
                 if name == "__metadata":
@@ -141,7 +159,7 @@ def read_toml_lock(path: Path) -> list[PackageRef]:
     """poetry.lock and uv.lock share the ``[[package]]`` name/version layout."""
     text = path.read_text()
     data = tomllib.loads(text)
-    find = _line_index(text)
+    find = _line_index(text, r'^name = "([^"]+)"')
     packages: list[PackageRef] = []
     for meta in data.get("package", []):
         source = meta.get("source") or {}
@@ -154,7 +172,7 @@ def read_toml_lock(path: Path) -> list[PackageRef]:
                     name=normalize_name("PyPI", meta["name"]),
                     version=str(meta["version"]),
                     source=str(path),
-                    line=find(f'name = "{meta["name"]}"'),
+                    line=find(meta["name"]),
                 )
             )
     return packages
@@ -194,13 +212,13 @@ def discover(root: Path) -> Iterator[Path]:
     if root.is_file():
         yield root
         return
-    for path in sorted(root.rglob("*")):
-        if any(part in SKIP_DIRS for part in path.relative_to(root).parts[:-1]):
-            continue
-        if path.is_file() and (
-            path.name in READERS or re.fullmatch(r"requirements[\w.-]*\.txt", path.name)
-        ):
-            yield path
+    found: list[Path] = []
+    for directory, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]  # prune, never descend
+        for name in filenames:
+            if name in READERS or re.fullmatch(r"requirements[\w.-]*\.txt", name):
+                found.append(Path(directory) / name)
+    yield from sorted(found)
 
 
 def read(path: Path) -> list[PackageRef]:

@@ -13,14 +13,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
-import httpx
-
-from webprobe.detectors.base import Detector, ScanContext
+from webprobe.detectors.base import Detector, RequestFailed, ScanContext
 from webprobe.detectors.disclosure import DIRECTORY_LISTING, LISTING_PATTERNS
 from webprobe.http import Response
-from webprobe.models import Finding, Severity
+from webprobe.models import Finding, Severity, shell_join
 from webprobe.rules import Rule
-from webprobe.scope import OutOfScopeError
 
 D = "exposure"
 WSTG_FILES = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information"
@@ -171,7 +168,7 @@ class ExposureDetector(Detector):
                 continue
             try:
                 response = await ctx.client.request("GET", url, follow_redirects=True)
-            except (httpx.HTTPError, OutOfScopeError):
+            except RequestFailed:
                 continue
             if response.status != 200 or (soft404 and soft404.matches(response)):
                 continue
@@ -182,14 +179,18 @@ class ExposureDetector(Detector):
                     url=url,
                     evidence=f"{probe.note} returned with status 200 and the expected content.",
                     exchange=response.exchange(),
-                    reproduce=f"curl -i '{url}'",
+                    reproduce=shell_join(["curl", "-i", url]),
                 )
             )
         return findings
 
     async def scan_site(self, ctx: ScanContext) -> Iterable[Finding]:
         findings: list[Finding] = []
-        for script in sorted(ctx.crawl.scripts)[:40]:
+        scripts = sorted(ctx.crawl.scripts)
+        ctx.truncated(
+            "source map checks", len(scripts), ctx.limits.exposure_pages, "exposure_pages"
+        )
+        for script in scripts[: ctx.limits.exposure_pages]:
             response = await ctx.get_cached(script)
             if response is None or response.status != 200:
                 continue
@@ -199,7 +200,7 @@ class ExposureDetector(Detector):
                 continue
             try:
                 map_response = await ctx.client.request("GET", map_url)
-            except (httpx.HTTPError, OutOfScopeError):
+            except RequestFailed:
                 continue
             data = _json(map_response) if map_response.status == 200 else None
             if isinstance(data, dict) and "mappings" in data and "sources" in data:

@@ -18,6 +18,7 @@ expected:
   - {rule: cors-reflected-origin-credentials, path: /api/me}
   - {rule: cors-wildcard, path: /}
   - {rule: cookie-missing-httponly, path: /, param: session}
+  - {rule: csrf-missing-token, path: /xss/comment}
   - {rule: missing-csp, path: /}
   - {rule: missing-clickjacking-protection, path: /}
   - {rule: missing-permissions-policy, path: /}

@@ -1,6 +1,8 @@
 # Vulnlab: deliberately vulnerable. Run it only on a private network.
 FROM python:3.13-slim
-RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn>=0.32" "python-multipart>=0.0.20" \
+# Exact versions with hashes, exported from uv.lock: the benchmark does not drift.
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
  && useradd --create-home --uid 10001 lab
 WORKDIR /srv
 COPY --chown=lab vulnlab ./lab/vulnlab
