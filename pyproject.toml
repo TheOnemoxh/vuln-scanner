@@ -1,6 +1,6 @@
 [project]
 name = "webprobe"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Web vulnerability scanner: DAST checks for XSS, SQL injection and misconfigurations, plus dependency CVEs from OSV, with HTML, JSON and SARIF reports"
 readme = "README.md"
 license = "MIT"
@@ -39,9 +39,19 @@ dev = [
   "hypothesis>=6.120",
 ]
 
+# What the Vulnlab image installs (exported with hashes to lab/requirements.txt).
+lab = [
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "python-multipart>=0.0.20",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "webprobe/__init__.py"  # the single place the version is written
 
 [tool.hatch.build.targets.wheel]
 packages = ["webprobe"]

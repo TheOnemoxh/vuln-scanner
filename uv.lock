@@ -1402,7 +1402,6 @@ wheels = [
 
 [[package]]
 name = "webprobe"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -1435,6 +1434,11 @@ dev = [
     { name = "types-pyyaml" },
     { name = "uvicorn" },
 ]
+lab = [
+    { name = "fastapi" },
+    { name = "python-multipart" },
+    { name = "uvicorn" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1463,5 +1467,10 @@ dev = [
     { name = "respx", specifier = ">=0.22" },
     { name = "ruff", specifier = ">=0.8" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+    { name = "uvicorn", specifier = ">=0.32" },
+]
+lab = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "uvicorn", specifier = ">=0.32" },
 ]

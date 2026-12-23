@@ -1,0 +1,15 @@
+name: Feature or new check
+description: Propose a new check or option
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What should Webprobe detect or do?
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: How could it be tested safely?
+      description: A vulnerable route and its fixed twin for Vulnlab, if it is a new check.

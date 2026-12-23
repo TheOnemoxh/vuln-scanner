@@ -21,7 +21,7 @@ settings.register_profile("ci", max_examples=150, deadline=None)
 settings.load_profile("ci")
 
 text = st.text(max_size=300)
-semver = st.tuples(*(st.integers(0, 40) for _ in range(3))).map(lambda t: "%d.%d.%d" % t)
+semver = st.tuples(*(st.integers(0, 40) for _ in range(3))).map(lambda t: ".".join(map(str, t)))
 
 
 @given(text)

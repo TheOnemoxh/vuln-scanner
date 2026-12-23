@@ -1,0 +1,17 @@
+# Keep pinned actions, Python dependencies and base images current (CI-03, DEP-02).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/"]
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: uv
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directories: ["/", "/lab"]
+    schedule: { interval: weekly }

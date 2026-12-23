@@ -1,0 +1,25 @@
+name: Bug report
+description: Something does not work, or a finding is wrong (false positive or missed issue)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problems in Webprobe itself: please report them privately (see SECURITY.md), not here."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Command, relevant scope.yml (without secrets) and output.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Webprobe version and Python version
+      placeholder: webprobe 0.1.0, Python 3.13
