@@ -9,7 +9,9 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+
+from webprobe.redact import redact_body, redact_headers, redact_text
 
 SCHEMA_VERSION = "1.0"
 
@@ -157,6 +159,11 @@ def _shell_quote(value: str) -> str:
     return "'" + value.replace("'", "'\"'\"'") + "'"
 
 
+def shell_join(args: list[str]) -> str:
+    """A shell command line where every argument is single-quoted (safe to copy and paste)."""
+    return " ".join(a if a.replace("-", "").isalnum() else _shell_quote(a) for a in args)
+
+
 class Page(BaseModel):
     """A response the crawler fetched, kept for passive checks."""
 
@@ -228,6 +235,25 @@ class Finding(BaseModel):
     cvss_score: float | None = None
     cvss_vector: str | None = None
 
+    @model_validator(mode="after")
+    def _redact(self) -> Finding:
+        """Mask session cookies, tokens and passwords in the evidence (see webprobe.redact)."""
+        self.evidence = redact_text(self.evidence)
+        if self.reproduce:
+            self.reproduce = redact_text(self.reproduce)
+        if self.exchange is not None:
+            ex = self.exchange
+            self.exchange = ex.model_copy(
+                update={
+                    "request_body": redact_body(ex.request_body) if ex.request_body else None,
+                    "response_headers": redact_headers(ex.response_headers),
+                    "response_excerpt": (
+                        redact_text(ex.response_excerpt) if ex.response_excerpt else None
+                    ),
+                }
+            )
+        return self
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def fingerprint(self) -> str:
@@ -263,14 +289,29 @@ def normalize_url(url: str) -> str:
     return out
 
 
-class ScanStats(BaseModel):
+class DetectorRun(BaseModel):
+    """What one check did during a scan, so "0 findings" can be told apart from "0 tested"."""
+
     requests: int = 0
+    errors: int = 0
+    findings: int = 0
+    duration_seconds: float = 0.0
+    crashed: bool = False
+
+
+class ScanStats(BaseModel):
+    requests: int = 0  # every request sent, by the HTTP client and by the browser
+    browser_requests: int = 0
     pages: int = 0
     endpoints: int = 0
     injection_points: int = 0
+    skipped_endpoints: int = 0  # discovered, but not tested in this scan mode
     duration_seconds: float = 0.0
     browser: bool = False
-    errors: int = 0
+    errors: int = 0  # transport errors plus detector crashes
+    mode: str = "standard"
+    complete: bool = True  # False when the budget ran out or the scan stopped early
+    detectors: dict[str, DetectorRun] = Field(default_factory=dict)
 
 
 class ScanResult(BaseModel):

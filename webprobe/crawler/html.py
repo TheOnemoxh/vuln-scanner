@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import html
 import logging
-from collections import deque
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urldefrag, urljoin, urlsplit
 
-import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 from selectolax.lexbor import LexborNode as Node
 
-from webprobe.http import BudgetExceededError, ScanClient
+from webprobe.http import BudgetExceededError, RequestErrors, ScanClient
 from webprobe.models import Page, RequestTemplate
-from webprobe.scope import OutOfScopeError
 
 log = logging.getLogger(__name__)
 
@@ -122,11 +123,27 @@ def extract_links(tree: HTMLParser, page_url: str) -> tuple[set[str], set[str]]:
     return links, scripts
 
 
+SITEMAP_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
+
+
+def sitemap_urls(text: str) -> list[str]:
+    """URLs listed in a sitemap or sitemap index."""
+    if "<urlset" not in text and "<sitemapindex" not in text:
+        return []
+    return [html.unescape(m) for m in SITEMAP_LOC.findall(text)]
+
+
 class HtmlCrawler:
-    def __init__(self, client: ScanClient, *, max_depth: int, max_pages: int) -> None:
+    """Breadth-first crawler with a few concurrent workers (the client still enforces the
+    rate limit, the budget and the concurrency cap)."""
+
+    def __init__(
+        self, client: ScanClient, *, max_depth: int, max_pages: int, concurrency: int = 4
+    ) -> None:
         self.client = client
         self.max_depth = max_depth
         self.max_pages = max_pages
+        self.concurrency = max(1, concurrency)
 
     def _wanted(self, url: str) -> bool:
         path = urlsplit(url).path.lower()
@@ -139,7 +156,7 @@ class HtmlCrawler:
     async def _robots_seeds(self, origin: str) -> list[str]:
         try:
             response = await self.client.request("GET", f"{origin}/robots.txt")
-        except (httpx.HTTPError, OutOfScopeError):
+        except RequestErrors:
             return []
         if response.status != 200 or "html" in response.content_type:
             return []
@@ -155,9 +172,10 @@ class HtmlCrawler:
 
     async def crawl(self, start_urls: list[str]) -> CrawlResult:
         result = CrawlResult()
-        queue: deque[tuple[str, int]] = deque()
+        queue: asyncio.Queue[tuple[str, int]] = asyncio.Queue()
         seen: set[str] = set()
         origins = {f"{urlsplit(u).scheme}://{urlsplit(u).netloc}" for u in start_urls}
+        stop = asyncio.Event()
 
         def enqueue(url: str, depth: int) -> None:
             url, fragment = urldefrag(url)
@@ -166,7 +184,7 @@ class HtmlCrawler:
             if url in seen or not self._wanted(url):
                 return
             seen.add(url)
-            queue.append((url, depth))
+            queue.put_nowait((url, depth))
             template = RequestTemplate.from_url(url)
             if template.query:
                 result.add_template(template)
@@ -177,33 +195,69 @@ class HtmlCrawler:
             for seed in await self._robots_seeds(origin):
                 enqueue(seed, 1)
 
-        while queue and len(result.pages) < self.max_pages:
-            url, depth = queue.popleft()
-            try:
-                response = await self.client.request("GET", url, follow_redirects=True)
-            except BudgetExceededError:
-                break
-            except (httpx.HTTPError, OutOfScopeError) as exc:
-                log.debug("crawl %s failed: %s", url, exc)
-                continue
-            page = Page(
-                url=url,
-                status=response.status,
-                headers=response.header_list(),
-                body=response.text[:MAX_PAGE_TEXT],
-                content_type=response.content_type,
-            )
-            result.pages.append(page)
-            if not page.is_html:
-                continue
-            tree = HTMLParser(page.body)
-            links, scripts = extract_links(tree, response.url)
-            result.scripts |= {s for s in scripts if self.client.guard.in_scope(s)}
-            for form in tree.css("form"):
-                template = parse_form(form, response.url)
-                if template is not None and self._wanted(template.url):
-                    result.add_template(template)
-            if depth < self.max_depth:
-                for link in sorted(links):
-                    enqueue(link, depth + 1)
+        busy: set[str] = set()
+        workers = [
+            self._worker(queue, result, enqueue, stop, busy) for _ in range(self.concurrency)
+        ]
+        await asyncio.gather(*workers)
+        result.pages = result.pages[: self.max_pages]
         return result
+
+    async def _worker(
+        self,
+        queue: asyncio.Queue[tuple[str, int]],
+        result: CrawlResult,
+        enqueue: Callable[[str, int], None],
+        stop: asyncio.Event,
+        busy: set[str],
+    ) -> None:
+        """Take URLs until the queue is empty and no other worker can add more."""
+        while not stop.is_set():
+            try:
+                url, depth = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                if not busy:
+                    return
+                await asyncio.sleep(0.01)
+                continue
+            if len(result.pages) >= self.max_pages:
+                stop.set()
+                return
+            busy.add(url)
+            try:
+                for link, next_depth in await self._fetch(url, depth, result):
+                    enqueue(link, next_depth)
+            except BudgetExceededError:
+                stop.set()
+            finally:
+                busy.discard(url)
+
+    async def _fetch(self, url: str, depth: int, result: CrawlResult) -> list[tuple[str, int]]:
+        """Fetch one page, record it and return the links to follow."""
+        try:
+            response = await self.client.request("GET", url, follow_redirects=True)
+        except RequestErrors as exc:
+            log.debug("crawl %s failed: %s", url, exc)
+            return []
+        page = Page(
+            url=url,
+            status=response.status,
+            headers=response.header_list(),
+            body=response.text[:MAX_PAGE_TEXT],
+            content_type=response.content_type,
+        )
+        result.pages.append(page)
+        if not page.is_html:
+            if "xml" in page.content_type or url.lower().endswith(".xml"):
+                return [(link, depth + 1) for link in sitemap_urls(page.body)]
+            return []
+        tree = HTMLParser(page.body)
+        links, scripts = extract_links(tree, response.url)
+        result.scripts |= {s for s in scripts if self.client.guard.in_scope(s)}
+        for form in tree.css("form"):
+            template = parse_form(form, response.url)
+            if template is not None and self._wanted(template.url):
+                result.add_template(template)
+        if depth >= self.max_depth:
+            return []
+        return [(link, depth + 1) for link in sorted(links)]

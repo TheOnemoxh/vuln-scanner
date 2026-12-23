@@ -8,12 +8,15 @@ import secrets
 import string
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from webprobe.crawler.html import CrawlResult
-from webprobe.http import BudgetExceededError, Response, ScanClient
+from webprobe.http import RequestErrors, Response, ScanClient
 from webprobe.models import Finding, Page, RequestTemplate
 from webprobe.rules import Rule, register
+from webprobe.scope import Limits
+
+RequestFailed = RequestErrors  # re-exported for detectors
 
 if TYPE_CHECKING:
     from webprobe.browser import BrowserSession
@@ -52,6 +55,7 @@ class ScanOptions:
     time_based: bool = True
     time_delay: float = 2.0
     browser: bool = True
+    redact: bool = True
 
 
 @dataclass
@@ -71,6 +75,7 @@ class ScanContext:
     browser: BrowserSession | None = None
     osv: VulnerabilitySource | None = None
     warnings: list[str] = field(default_factory=list)
+    state: dict[str, Any] = field(default_factory=dict)  # per-scan state, keyed by detector id
     _soft404: dict[str, Soft404 | None] = field(default_factory=dict)
     _soft404_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _cache: dict[str, Response | None] = field(default_factory=dict)
@@ -81,9 +86,7 @@ class ScanContext:
         if key not in self._cache:
             try:
                 self._cache[key] = await self.client.send(template)
-            except BudgetExceededError:
-                raise
-            except Exception:
+            except RequestFailed:
                 self._cache[key] = None
         return self._cache[key]
 
@@ -92,9 +95,7 @@ class ScanContext:
         if url not in self._cache:
             try:
                 self._cache[url] = await self.client.request("GET", url, follow_redirects=True)
-            except BudgetExceededError:
-                raise
-            except Exception:
+            except RequestFailed:
                 self._cache[url] = None
         return self._cache[url]
 
@@ -107,11 +108,20 @@ class ScanContext:
                         "GET", f"{origin}/{random_token(12)}/{random_token(6)}.html"
                     )
                     self._soft404[origin] = Soft404(probe.status, probe.text)
-                except BudgetExceededError:
-                    raise
-                except Exception:  # network trouble: treat as no soft-404
+                except RequestFailed:  # network trouble: treat as no soft-404
                     self._soft404[origin] = None
             return self._soft404[origin]
+
+    @property
+    def limits(self) -> Limits:
+        return self.client.scope.limits
+
+    def truncated(self, what: str, total: int, limit: int, setting: str) -> None:
+        """Record that a phase covered only part of what it found."""
+        if total > limit:
+            self.warnings.append(
+                f"{what}: tested {limit} of {total} (raise limits.{setting} in the scope file)"
+            )
 
 
 class Detector:
@@ -127,6 +137,10 @@ class Detector:
         super().__init_subclass__(**kwargs)
         if cls.rules:
             register(*cls.rules)
+
+    def reset(self) -> None:
+        """Forget state from an earlier scan. Called at the start of every scan."""
+        return None
 
     def observe(self, response: Response) -> None:
         """Called for every response the scan receives, including detector traffic."""

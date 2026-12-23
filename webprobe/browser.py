@@ -1,7 +1,8 @@
 """Headless Chromium through Playwright: SPA crawling, DOM taint tracking and XSS confirmation.
 
 The browser is optional (``pip install webprobe[browser]``). Every request the page makes
-goes through a route handler that aborts anything outside the scan scope.
+goes through a route handler that applies the same :class:`TrafficPolicy` as the HTTP client:
+scope, scan mode, request budget and rate limit.
 """
 
 from __future__ import annotations
@@ -16,8 +17,9 @@ from typing import Any
 from urllib.parse import parse_qsl, urldefrag, urlsplit
 
 from webprobe.crawler.html import INPUT_DEFAULTS, CrawlResult
+from webprobe.http import BudgetExceededError, MethodNotAllowedError, TrafficPolicy
 from webprobe.models import Page, RequestTemplate
-from webprobe.scope import ScopeGuard
+from webprobe.scope import OutOfScopeError
 
 log = logging.getLogger(__name__)
 
@@ -102,15 +104,42 @@ DISMISS = r"""
 }
 """
 
+# Picks the button that submits the first form-like group of inputs, skipping anything whose
+# label suggests a destructive or paying action.
+PICK_SUBMIT = r"""
+() => {
+  const danger = /delete|remove|destroy|drop|erase|cancel|unsubscribe|deactivate|close account|buy|order|pay|checkout|purchase|transfer|donate|eliminar|borrar|comprar|pagar|cancelar/i;
+  const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const candidates = [
+    ...document.querySelectorAll('button[type=submit], input[type=submit]'),
+    ...document.querySelectorAll('form button'),
+  ].filter(visible).filter(el => !el.disabled);
+  for (const el of candidates) {
+    const label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
+    if (!danger.test(label)) { el.setAttribute('data-wp-submit', '1'); return label || '(unlabelled)'; }
+  }
+  return null;
+}
+"""
+
 LINKS = r"""
 () => [...document.querySelectorAll('a[href], [routerlink], [ng-reflect-router-link]')]
   .map(el => el.href || el.getAttribute('routerlink') || el.getAttribute('ng-reflect-router-link'))
+  .filter(Boolean)
+  .map(h => { try { return new URL(h, location.href).href; } catch (e) { return null; } })
   .filter(Boolean)
 """
 
 
 def chromium_path() -> str | None:
     return os.environ.get("WEBPROBE_CHROMIUM") or None
+
+
+def sandbox_wanted() -> bool:
+    """Chromium's sandbox cannot run as root; WEBPROBE_NO_SANDBOX=1 turns it off explicitly."""
+    if os.environ.get("WEBPROBE_NO_SANDBOX") == "1":
+        return False
+    return not (hasattr(os, "geteuid") and os.geteuid() == 0)
 
 
 def browser_available() -> bool:
@@ -125,14 +154,18 @@ def hash_params(url: str) -> tuple[str, dict[str, str]]:
 
 
 class BrowserSession:
-    def __init__(self, guard: ScopeGuard, *, timeout: float = 15.0) -> None:
-        self.guard = guard
+    def __init__(self, policy: TrafficPolicy, *, timeout: float = 15.0) -> None:
+        self.policy = policy
+        self.guard = policy.guard
+        self.scope = policy.scope
         self.timeout_ms = timeout * 1000
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
         self._lock = asyncio.Semaphore(2)
         self.extra_headers: dict[str, str] = {}
+        self.warnings: list[str] = []
+        self.pages_left_unvisited = 0
 
     async def __aenter__(self) -> BrowserSession:
         await self.start()
@@ -145,11 +178,27 @@ class BrowserSession:
         if async_playwright is None:
             raise RuntimeError("Playwright is not installed: pip install 'webprobe[browser]'")
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(
-            executable_path=chromium_path(), args=["--disable-dev-shm-usage"]
-        )
+        launch: dict[str, Any] = {
+            "executable_path": chromium_path(),
+            "args": ["--disable-dev-shm-usage", "--disable-extensions"],
+        }
+        if self.scope.proxy:
+            launch["proxy"] = {"server": self.scope.proxy}
+        if sandbox_wanted():
+            try:
+                self._browser = await self._playwright.chromium.launch(
+                    chromium_sandbox=True, **launch
+                )
+            except PlaywrightError as exc:
+                log.debug("sandboxed launch failed: %s", exc)
+                self.warnings.append(
+                    "Chromium's sandbox is not available here (common in containers and CI); "
+                    "running it without the sandbox. Only scan sites you trust."
+                )
+        if self._browser is None:
+            self._browser = await self._playwright.chromium.launch(**launch)
         self._context = await self._browser.new_context(
-            ignore_https_errors=False,
+            ignore_https_errors=self.scope.insecure,
             user_agent="Mozilla/5.0 (X11; Linux x86_64) webprobe",
             service_workers="block",
         )
@@ -169,15 +218,22 @@ class BrowserSession:
         if self._context is not None:
             await self._context.set_extra_http_headers(self.extra_headers)
 
+    async def add_cookies(self, cookies: list[dict[str, str]]) -> None:
+        """Share the HTTP client's session cookies (scope cookies, login cookies)."""
+        if cookies and self._context is not None:
+            await self._context.add_cookies(cookies)  # type: ignore[arg-type]
+
     async def _route(self, route: Route) -> None:
         request = route.request
         if request.url.startswith(("data:", "blob:", "about:")):
             await route.continue_()
             return
-        if not self.guard.in_scope(request.url) or self.guard.excluded(request.url):
+        if request.resource_type in BLOCKED_RESOURCES or self.guard.excluded(request.url):
             await route.abort("blockedbyclient")
             return
-        if request.resource_type in BLOCKED_RESOURCES:
+        try:
+            await self.policy.acquire(request.url, request.method, source="browser")
+        except (OutOfScopeError, MethodNotAllowedError, BudgetExceededError):
             await route.abort("blockedbyclient")
             return
         await route.continue_()
@@ -191,20 +247,35 @@ class BrowserSession:
     # ------------------------------------------------------------------ crawling
 
     async def crawl(self, start_urls: list[str], *, max_pages: int = 40) -> CrawlResult:
+        """Visit pages breadth-first with two tabs at a time."""
         result = CrawlResult()
         queue = list(dict.fromkeys(start_urls))
         seen: set[str] = set()
+
+        def admissible(url: str) -> bool:
+            return url not in seen and self.guard.in_scope(url) and not self.guard.excluded(url)
+
         while queue and len(seen) < max_pages:
-            url = queue.pop(0)
-            if url in seen or not self.guard.in_scope(url) or self.guard.excluded(url):
+            batch: list[str] = []
+            while queue and len(seen) + len(batch) < max_pages and len(batch) < 2:
+                url = queue.pop(0)
+                if admissible(url) and url not in batch:
+                    batch.append(url)
+            if not batch:
                 continue
-            seen.add(url)
-            async with self._lock:
-                links = await self._visit(url, result)
-            for link in links:
-                if link not in seen and link not in queue:
-                    queue.append(link)
+            seen.update(batch)
+            for links in await asyncio.gather(*(self._visit_locked(u, result) for u in batch)):
+                for link in links:
+                    if link not in seen and link not in queue:
+                        queue.append(link)
+            if self.policy.budget_left == 0:
+                break
+        self.pages_left_unvisited = len([u for u in queue if admissible(u)])
         return result
+
+    async def _visit_locked(self, url: str, result: CrawlResult) -> list[str]:
+        async with self._lock:
+            return await self._visit(url, result)
 
     def _record(self, request: PwRequest, result: CrawlResult) -> None:
         if request.resource_type not in {"xhr", "fetch", "document"}:
@@ -215,6 +286,8 @@ class BrowserSession:
         method = request.method.upper()
         if method not in {"GET", "POST", "PUT", "PATCH"}:
             return
+        # Requests the scan mode does not allow are still listed as endpoints (and reported
+        # as skipped), but the browser itself never sent them: the route handler aborted them.
         template = RequestTemplate.from_url(url, method=method, source="browser")
         body = request.post_data
         if body and method != "GET":
@@ -252,12 +325,7 @@ class BrowserSession:
                         )
                     )
             raw_links: list[str] = await page.evaluate(LINKS)
-            for link in raw_links:
-                absolute = (
-                    await page.evaluate("href => new URL(href, location.href).href", link)
-                    if not link.startswith("http")
-                    else link
-                )
+            for absolute in raw_links:
                 if absolute.startswith(("http://", "https://")) and self.guard.in_scope(absolute):
                     links.append(absolute)
                     if "#/" in absolute:
@@ -277,7 +345,13 @@ class BrowserSession:
         await page.wait_for_timeout(300)
 
     async def _interact(self, page: PwPage, result: CrawlResult) -> None:
-        """Fill visible inputs and submit, so requests made by forms in SPAs are discovered."""
+        """Fill visible inputs and submit, so requests made by forms in SPAs are discovered.
+
+        Never in ``safe`` mode. Otherwise only consent/welcome dialogs are dismissed and only a
+        submit button whose label does not look destructive (delete, buy, pay...) is pressed.
+        """
+        if self.scope.mode == "safe":
+            return
         with contextlib.suppress(PlaywrightError):
             if await page.evaluate(DISMISS):
                 await page.wait_for_timeout(400)
@@ -286,24 +360,17 @@ class BrowserSession:
         if not inputs:
             return
         start_url = page.url
-        for field in inputs[:8]:
+        for field in inputs[: self.scope.limits.form_inputs]:
             value = INPUT_DEFAULTS.get(field["type"])
             if value is None:
                 value = INPUT_DEFAULTS["email"] if "mail" in field["name"].lower() else "test"
             with contextlib.suppress(PlaywrightError):
                 await page.fill(f'[data-wp-input="{field["index"]}"]', value, timeout=2000)
         submitted = False
-        for selector in (
-            "button[type=submit]:visible",
-            "input[type=submit]:visible",
-            "form button:visible",
-        ):
-            with contextlib.suppress(PlaywrightError):
-                button = page.locator(selector).first
-                if await button.count() and await button.is_enabled(timeout=1000):
-                    await button.click(timeout=2000)
-                    submitted = True
-                    break
+        with contextlib.suppress(PlaywrightError):
+            if await page.evaluate(PICK_SUBMIT) is not None:
+                await page.locator("[data-wp-submit]").first.click(timeout=2000)
+                submitted = True
         if not submitted:
             with contextlib.suppress(PlaywrightError):
                 await page.press(f'[data-wp-input="{inputs[-1]["index"]}"]', "Enter", timeout=2000)
@@ -335,8 +402,11 @@ class BrowserSession:
             await asyncio.wait_for(fired.wait(), timeout=1.5)
         return fired.is_set()
 
-    async def triggers_alert(self, template: RequestTemplate, marker: str) -> bool:
-        """Replay a request in Chromium and report whether ``alert(marker)`` ran."""
+    async def triggers_alert(self, template: RequestTemplate, marker: str) -> bool | None:
+        """Replay a request in Chromium and report whether ``alert(marker)`` ran.
+
+        Returns None when the request cannot be replayed in a page (JSON bodies, PUT, PATCH).
+        """
         if template.method == "GET":
             target = template.full_url
 
@@ -358,7 +428,7 @@ class BrowserSession:
                 await page.wait_for_load_state("load")
 
         else:
-            return False
+            return None
         async with self._lock:
             page = await self._new_page()
             try:
