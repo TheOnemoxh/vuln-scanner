@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import sqlite3
 import tempfile
 import time
@@ -26,7 +27,10 @@ from fastapi.responses import (
     Response,
 )
 
-DB_PATH = Path(tempfile.gettempdir()) / "vulnlab.sqlite3"
+# One database per process, so parallel test runs or two labs on one machine do not clash.
+DB_PATH = Path(
+    os.environ.get("VULNLAB_DB") or Path(tempfile.gettempdir()) / f"vulnlab-{os.getpid()}.sqlite3"
+)
 
 app = FastAPI(title="Vulnlab", docs_url=None, redoc_url=None, openapi_url=None)
 

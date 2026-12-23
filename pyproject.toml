@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Web vulnerability scanner: DAST checks for XSS, SQL injection and misconfigurations, plus dependency CVEs from OSV, with HTML, JSON and SARIF reports"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 authors = [{ name = "Molina Romero Samuel David" }]
 dependencies = [
   "httpx>=0.28",
@@ -36,6 +36,7 @@ dev = [
   "uvicorn>=0.32",
   "python-multipart>=0.0.20",
   "playwright>=1.49",
+  "hypothesis>=6.120",
 ]
 
 [build-system]
@@ -47,13 +48,16 @@ packages = ["webprobe"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF"]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "SIM", "RUF", "C901", "ISC"]
 # E501: the formatter wraps code; long strings (URLs, payloads, rule text) stay readable.
 # SIM108/SIM114: explicit branches mirror the specifications they implement (CVSS, OSV).
 ignore = ["B008", "S101", "E501", "SIM108", "SIM114"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S311", "S608", "SIM105"]
@@ -73,6 +77,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+filterwarnings = ["error::ResourceWarning", "error::pytest.PytestUnraisableExceptionWarning"]
 pythonpath = ["."]
 markers = [
   "browser: needs Chromium through Playwright",

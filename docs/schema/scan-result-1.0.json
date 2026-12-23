@@ -1,0 +1,595 @@
+{
+  "$defs": {
+    "Confidence": {
+      "enum": [
+        "tentative",
+        "firm"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    },
+    "DetectorRun": {
+      "description": "What one check did during a scan, so \"0 findings\" can be told apart from \"0 tested\".",
+      "properties": {
+        "requests": {
+          "default": 0,
+          "title": "Requests",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "findings": {
+          "default": 0,
+          "title": "Findings",
+          "type": "integer"
+        },
+        "duration_seconds": {
+          "default": 0.0,
+          "title": "Duration Seconds",
+          "type": "number"
+        },
+        "crashed": {
+          "default": false,
+          "title": "Crashed",
+          "type": "boolean"
+        }
+      },
+      "title": "DetectorRun",
+      "type": "object"
+    },
+    "Finding": {
+      "properties": {
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "detector": {
+          "title": "Detector",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence",
+          "default": "firm"
+        },
+        "cwe": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cwe"
+        },
+        "owasp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owasp"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "method": {
+          "default": "GET",
+          "title": "Method",
+          "type": "string"
+        },
+        "parameter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParamLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Payload"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "remediation": {
+          "title": "Remediation",
+          "type": "string"
+        },
+        "evidence": {
+          "default": "",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "references": {
+          "items": {
+            "type": "string"
+          },
+          "title": "References",
+          "type": "array"
+        },
+        "exchange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpExchange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reproduce": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reproduce"
+        },
+        "package": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackageRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "vuln_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vuln Id"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "fixed_versions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fixed Versions",
+          "type": "array"
+        },
+        "cvss_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cvss Score"
+        },
+        "cvss_vector": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cvss Vector"
+        }
+      },
+      "required": [
+        "rule_id",
+        "detector",
+        "title",
+        "severity",
+        "url",
+        "description",
+        "remediation"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "HttpExchange": {
+      "description": "A trimmed request/response pair attached to a finding as evidence.",
+      "properties": {
+        "method": {
+          "title": "Method",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "request_body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Request Body"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        },
+        "response_headers": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Response Headers",
+          "type": "array"
+        },
+        "response_excerpt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Response Excerpt"
+        }
+      },
+      "required": [
+        "method",
+        "url"
+      ],
+      "title": "HttpExchange",
+      "type": "object"
+    },
+    "PackageRef": {
+      "properties": {
+        "ecosystem": {
+          "title": "Ecosystem",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        },
+        "direct": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Direct"
+        }
+      },
+      "required": [
+        "ecosystem",
+        "name",
+        "version",
+        "source"
+      ],
+      "title": "PackageRef",
+      "type": "object"
+    },
+    "ParamLocation": {
+      "enum": [
+        "query",
+        "form",
+        "json",
+        "hash"
+      ],
+      "title": "ParamLocation",
+      "type": "string"
+    },
+    "RequestTemplate": {
+      "description": "A request the scanner discovered and can replay with modified parameters.",
+      "properties": {
+        "method": {
+          "default": "GET",
+          "title": "Method",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "query": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Query",
+          "type": "object"
+        },
+        "form": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Form"
+        },
+        "json_body": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Json Body"
+        },
+        "source": {
+          "default": "crawler",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "title": "RequestTemplate",
+      "type": "object"
+    },
+    "ScanStats": {
+      "properties": {
+        "requests": {
+          "default": 0,
+          "title": "Requests",
+          "type": "integer"
+        },
+        "browser_requests": {
+          "default": 0,
+          "title": "Browser Requests",
+          "type": "integer"
+        },
+        "pages": {
+          "default": 0,
+          "title": "Pages",
+          "type": "integer"
+        },
+        "endpoints": {
+          "default": 0,
+          "title": "Endpoints",
+          "type": "integer"
+        },
+        "injection_points": {
+          "default": 0,
+          "title": "Injection Points",
+          "type": "integer"
+        },
+        "skipped_endpoints": {
+          "default": 0,
+          "title": "Skipped Endpoints",
+          "type": "integer"
+        },
+        "duration_seconds": {
+          "default": 0.0,
+          "title": "Duration Seconds",
+          "type": "number"
+        },
+        "browser": {
+          "default": false,
+          "title": "Browser",
+          "type": "boolean"
+        },
+        "errors": {
+          "default": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "mode": {
+          "default": "standard",
+          "title": "Mode",
+          "type": "string"
+        },
+        "complete": {
+          "default": true,
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "detectors": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DetectorRun"
+          },
+          "title": "Detectors",
+          "type": "object"
+        }
+      },
+      "title": "ScanStats",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "title": "Severity",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "scanner": {
+      "default": "webprobe",
+      "title": "Scanner",
+      "type": "string"
+    },
+    "scanner_version": {
+      "title": "Scanner Version",
+      "type": "string"
+    },
+    "target": {
+      "title": "Target",
+      "type": "string"
+    },
+    "kind": {
+      "default": "web",
+      "title": "Kind",
+      "type": "string"
+    },
+    "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+    },
+    "finished_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Finished At"
+    },
+    "stats": {
+      "$ref": "#/$defs/ScanStats"
+    },
+    "endpoints": {
+      "items": {
+        "$ref": "#/$defs/RequestTemplate"
+      },
+      "title": "Endpoints",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "scanner_version",
+    "target"
+  ],
+  "title": "ScanResult",
+  "type": "object"
+}
