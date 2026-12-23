@@ -95,6 +95,9 @@ class DisclosureDetector(Detector):
     def __init__(self) -> None:
         self._traces: dict[str, Finding] = {}
 
+    def reset(self) -> None:
+        self._traces = {}
+
     def observe(self, response: Response) -> None:
         """Error pages triggered by other checks also count, once per path."""
         if response.status < 500 or len(self._traces) >= 20:

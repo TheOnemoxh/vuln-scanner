@@ -6,12 +6,9 @@ import re
 from collections.abc import Iterable
 from urllib.parse import urljoin, urlsplit
 
-import httpx
-
-from webprobe.detectors.base import Detector, ScanContext, random_token
+from webprobe.detectors.base import Detector, RequestFailed, ScanContext, random_token
 from webprobe.models import Finding, InjectionPoint, ParamLocation, RequestTemplate, Severity
 from webprobe.rules import Rule
-from webprobe.scope import OutOfScopeError
 
 D = "open-redirect"
 
@@ -67,7 +64,7 @@ class OpenRedirectDetector(Detector):
                 attack = template.with_value(point, payload)
                 try:
                     response = await ctx.client.send(attack)
-                except (httpx.HTTPError, OutOfScopeError):
+                except RequestFailed:
                     break
                 destination = response.headers.get("location")
                 if destination is None and (refresh := response.headers.get("refresh")):

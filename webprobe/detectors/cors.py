@@ -5,13 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
-import httpx
-
-from webprobe.detectors.base import Detector, ScanContext, random_token
+from webprobe.detectors.base import Detector, RequestFailed, ScanContext, random_token
 from webprobe.http import Response
-from webprobe.models import Confidence, Finding, Severity
+from webprobe.models import Confidence, Finding, Severity, shell_join
 from webprobe.rules import Rule
-from webprobe.scope import OutOfScopeError
 
 D = "cors"
 PORTSWIGGER = "https://portswigger.net/web-security/cors"
@@ -80,7 +77,7 @@ class CorsDetector(Detector):
     async def _probe(self, ctx: ScanContext, url: str, origin: str) -> Response | None:
         try:
             return await ctx.client.request("GET", url, headers={"Origin": origin})
-        except (httpx.HTTPError, OutOfScopeError):
+        except RequestFailed:
             return None
 
     async def scan_site(self, ctx: ScanContext) -> Iterable[Finding]:
@@ -98,7 +95,9 @@ class CorsDetector(Detector):
             for p in ctx.crawl.pages
             if "json" in p.content_type or any(h in p.url for h in API_HINTS)
         ]
-        targets += sorted(set(api))[:10]
+        api_targets = sorted(set(api))
+        ctx.truncated("CORS API targets", len(api_targets), ctx.limits.cors_targets, "cors_targets")
+        targets += api_targets[: ctx.limits.cors_targets]
         findings: list[Finding] = []
         wildcard_seen: set[str] = set()
         for url in targets:
@@ -124,7 +123,7 @@ class CorsDetector(Detector):
                         evidence=f"Origin: {evil}\nAccess-Control-Allow-Origin: {acao}\n"
                         f"Access-Control-Allow-Credentials: {str(creds).lower()}",
                         exchange=response.exchange(),
-                        reproduce=f"curl -i -H 'Origin: {evil}' '{url}'",
+                        reproduce=shell_join(["curl", "-i", "-H", f"Origin: {evil}", url]),
                     )
                 )
                 continue
@@ -149,7 +148,7 @@ class CorsDetector(Detector):
                         evidence="Origin: null\nAccess-Control-Allow-Origin: null\n"
                         "Access-Control-Allow-Credentials: true",
                         exchange=null.exchange(),
-                        reproduce=f"curl -i -H 'Origin: null' '{url}'",
+                        reproduce=shell_join(["curl", "-i", "-H", "Origin: null", url]),
                     )
                 )
         return findings
