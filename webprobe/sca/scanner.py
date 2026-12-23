@@ -12,7 +12,7 @@ from webprobe.rules import Rule, register
 from webprobe.sca import lockfiles
 from webprobe.sca.cvss import base_score
 from webprobe.sca.osv import VulnerabilitySource
-from webprobe.sca.versions import fixed_versions, normalize_name
+from webprobe.sca.versions import fixed_versions, normalize_name, parse
 
 VULNERABLE_DEPENDENCY = Rule(
     "vulnerable-dependency",
@@ -67,6 +67,21 @@ def display_id(record: dict[str, Any]) -> str:
     return cves[0] if cves else str(record["id"])
 
 
+def next_fix(package: PackageRef, fixes: list[str]) -> str | None:
+    """The smallest fixed version above the installed one (the cheapest upgrade)."""
+    try:
+        current = parse(package.ecosystem, package.version)
+    except ValueError:
+        return fixes[0] if fixes else None
+    for fix in fixes:
+        try:
+            if parse(package.ecosystem, fix) > current:
+                return fix
+        except ValueError:
+            continue
+    return fixes[-1] if fixes else None
+
+
 def findings_for(package: PackageRef, records: list[dict[str, Any]], url: str) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[str] = set()
@@ -83,12 +98,14 @@ def findings_for(package: PackageRef, records: list[dict[str, Any]], url: str) -
             for a in record.get("affected") or []
             if normalize_name(package.ecosystem, (a.get("package") or {}).get("name", "")) == name
         ]
-        fixes = fixed_versions(affected)
+        fixes = fixed_versions(affected, package.ecosystem)
         summary = record.get("summary") or (record.get("details") or "").split("\n", 1)[0][:160]
         vuln = display_id(record)
+        target = next_fix(package, fixes)
         remediation = (
-            f"Upgrade {package.name} to {' or '.join(fixes[-3:])} or later."
-            if fixes
+            f"Upgrade {package.name} to {target} or later"
+            + (f" (fixed in {', '.join(fixes)})." if len(fixes) > 1 else ".")
+            if target
             else "No fixed version is published. Evaluate whether the vulnerable feature is "
             "used and consider an alternative package."
         )
