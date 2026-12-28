@@ -26,6 +26,9 @@ Fixes from the technical review of 22 December 2026.
 
 ### Fixed
 
+- SARIF results for web findings point at a relative path (`host_port/path`) instead of the
+  `http:` URL, which GitHub code scanning rejected for the whole upload; the URL stays in the
+  message and the logical location.
 - Relative login URLs are resolved against the target; `auth.required` stops the scan when the
   login fails. The login token and cookies are shared with the browser.
 - Findings made before the request budget ran out are kept, and the scan is marked incomplete.

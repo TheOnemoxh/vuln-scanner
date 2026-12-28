@@ -170,3 +170,24 @@ def test_history(tmp_path: Path) -> None:
 def test_finding_has_owasp_name() -> None:
     finding: Finding = sample().findings[0]
     assert finding.owasp == "A03:2021 Injection"
+
+
+def test_sarif_locations_are_relative_paths() -> None:
+    """GitHub code scanning rejects the upload if any artifact URI has a scheme (http:)."""
+    from urllib.parse import urlsplit
+
+    from webprobe.report.sarif import web_artifact
+
+    sarif = json.loads(reports.render(sample(), "sarif"))
+    for result in sarif["runs"][0]["results"]:
+        location = result["locations"][0]
+        uri = location["physicalLocation"]["artifactLocation"]["uri"]
+        assert urlsplit(uri).scheme == "" and not uri.startswith("/"), uri
+        if "logicalLocations" in location:  # web finding: the real URL is kept
+            assert "http" in location["logicalLocations"][0]["fullyQualifiedName"]
+            assert "http" in result["message"]["text"]
+    assert web_artifact("http://localhost:3000/rest/products/search?q=1") == (
+        "localhost_3000/rest/products/search"
+    )
+    assert web_artifact("https://example.test/") == "example.test/index"
+    assert web_artifact("http://[::1]:8000/a b") == "%3A%3A1_8000/a%20b"
