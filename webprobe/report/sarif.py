@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 from webprobe import __version__
 from webprobe.models import SEVERITY_SCORE, Finding, ScanResult, Severity
@@ -51,6 +52,22 @@ def _rule(rule_id: str, findings: list[Finding]) -> dict[str, Any]:
     }
 
 
+def web_artifact(url: str) -> str:
+    """A relative artifact path for a web finding: ``host[_port]/path``.
+
+    GitHub code scanning resolves every artifact URI against the repository checkout
+    (``file:``) and rejects the whole upload when a result points at an ``http:`` URL. A web
+    finding has no file in the repository, so it gets a stable relative path built from the URL;
+    the full URL stays in the message, the logical location and ``properties.url``.
+    """
+    parts = urlsplit(url)
+    host = parts.hostname or "target"
+    if parts.port:
+        host += f"_{parts.port}"
+    path = parts.path.strip("/") or "index"
+    return quote(f"{host}/{path}", safe="/._-~")
+
+
 def _location(finding: Finding) -> dict[str, Any]:
     if finding.package is not None and not finding.url.startswith(("http://", "https://")):
         region = {"startLine": finding.package.line or 1}
@@ -61,7 +78,7 @@ def _location(finding: Finding) -> dict[str, Any]:
             }
         }
     return {
-        "physicalLocation": {"artifactLocation": {"uri": finding.url}},
+        "physicalLocation": {"artifactLocation": {"uri": web_artifact(finding.url)}},
         "logicalLocations": [
             {
                 "kind": "resource",
@@ -74,6 +91,8 @@ def _location(finding: Finding) -> dict[str, Any]:
 
 def _message(finding: Finding) -> str:
     parts = [finding.title]
+    if finding.url.startswith(("http://", "https://")):
+        parts.append(f"{finding.method or 'GET'} {finding.url}.")
     if finding.parameter:
         parts.append(f"Parameter `{finding.parameter}` ({finding.location or 'n/a'}).")
     if finding.evidence:
